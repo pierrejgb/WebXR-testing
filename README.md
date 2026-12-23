@@ -28,13 +28,18 @@ is its secret favorite: the owl twirls when it gets that one.
 Fetch: a squeaky toy mouse sits on a shelf to the right. Grab it, swing and let go. The player chooses the direction
 and roughly how far; the game keeps it on the floor within `TOSS_FAR` meters, clear of the stump and never behind the
 player. The owl brings it to a held-out hand, or back to the nest. Squeezing with the owl on your hand takes the mouse
-for another toss. A quick squeeze only makes it squeak.
+for another toss. A quick squeeze only makes it squeak. While the owl has the mouse, a hand near its beak is offered
+the mouse; petting works on its head and back.
 
 In the nest the owl keeps facing the same way, so players can walk around it. Its head follows them as far as it
 can turn. Any squeeze, pinch or tap, or petting it, makes it turn to face the player.
 
 The Play again button on the right of the stump asks first, then starts a new egg: poke it, or point at it and squeeze
 or pinch. Keep playing takes the same place, so pressing twice by accident doesn't restart. No answer also means keep playing.
+
+Smoothness: in a headset the game asks for 90 pictures a second with sharp edges, and steps down if the headset can't
+keep up (`PACES` in `main.js`). Add `?fps` to the page's address to see the rate, the share of late pictures and the
+current setting (1 is best, 3 is lightest) above the caption.
 
 Owl colors: each new egg gets the next color in a shuffled order, and the egg's spots hint at it. The
 list is `OWL_COLORS` at the top of `main.js`, next to the toy mouse colors (`TOY_COLORS`) and the owl names (`NAMES_A`, `NAMES_B`).
@@ -45,7 +50,8 @@ aiming and pinching. AR on Android phones works in Chrome but is not a priority.
 
 Status (2026-12-23):
 - Tested on a Quest 3 by an adult and a 7-year-old: the whole game with the earlier owl.
-- Tested by an adult: the new owl with the hats and scarf.
+- Tested by adults with controllers: the new owl, hats and scarf, fetch and the favorite hat.
 - Tried on an Android phone in Chrome: works.
-- Only tested in a headset simulator: fetch, the favorite hat, the "Start over?" question, the owl holding still in the nest, the Play again button, sending the owl home from a hand,
+- Only tested in a headset simulator: the smoother display, the new beak, taking the mouse instead of petting, fetch with
+  bare hands, the owl holding still in the nest, the Play again button, sending the owl home from a hand,
   petting with one controller, and the Galaxy XR input handling. It has not been tried on a Galaxy XR.
