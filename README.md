@@ -37,9 +37,13 @@ can turn. Any squeeze, pinch or tap, or petting it, makes it turn to face the pl
 The Play again button on the right of the stump asks first, then starts a new egg: poke it, or point at it and squeeze
 or pinch. Keep playing takes the same place, so pressing twice by accident doesn't restart. No answer also means keep playing.
 
-Smoothness: in a headset the game asks for 90 pictures a second with sharp edges, and steps down if the headset can't
-keep up (`PACES` in `main.js`). Add `?fps` to the page's address to see the rate, the share of late pictures and the
-current setting (1 is best, 3 is lightest) above the caption.
+Smoothness: browsers that offer the controls (such as Meta's) are asked for 90 pictures a second, and the game steps down if
+the headset can't keep up (`PACES` in `main.js`). Wolvic (both its Firefox-based and Chromium versions) offers no such
+controls and runs a Quest 3 at 90, so there the game draws a smaller picture (`EASY_SIZE`). Where edge smoothing would be costly with
+the newer WebXR layers, as in Wolvic's Chromium version, the game uses the older kind of layer (see the top of `main.js`). Add `?fps` to the page's address to see the rate, the share of late pictures and the game's
+own working time above the caption. It also adds a one-minute smoothness test to the start page; the results stay on that page.
+
+Captions stay over the nest. Players who have turned away get the caption in front of them once they stop turning.
 
 Owl colors: each new egg gets the next color in a shuffled order, and the egg's spots hint at it. The
 list is `OWL_COLORS` at the top of `main.js`, next to the toy mouse colors (`TOY_COLORS`) and the owl names (`NAMES_A`, `NAMES_B`).
@@ -50,8 +54,10 @@ aiming and pinching. AR on Android phones works in Chrome but is not a priority.
 
 Status (2026-12-23):
 - Tested on a Quest 3 by an adult and a 7-year-old: the whole game with the earlier owl.
-- Tested by adults with controllers: the new owl, hats and scarf, fetch and the favorite hat.
+- Tested by adults with controllers: the new owl, hats and scarf, fetch, the favorite hat and the
+  new beak. In Wolvic (Chromium version) on a Quest 3 the picture still jittered (about 65-70 of 90 pictures a second, before the lighter drawing).
 - Tried on an Android phone in Chrome: works.
-- Only tested in a headset simulator: the smoother display, the new beak, taking the mouse instead of petting, fetch with
+- Only tested in a headset simulator: the lighter drawing and smoothness test, captions that follow a lost
+  player, taking the mouse instead of petting, fetch with
   bare hands, the owl holding still in the nest, the Play again button, sending the owl home from a hand,
   petting with one controller, and the Galaxy XR input handling. It has not been tried on a Galaxy XR.

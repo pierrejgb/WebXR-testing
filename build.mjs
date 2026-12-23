@@ -9,13 +9,15 @@ fs.writeFileSync('index.html', `<!DOCTYPE html>
 html,body{margin:0;height:100%;overflow:hidden;background:#27304f;font-family:system-ui,sans-serif;color:#fff}
 #stage canvas{position:fixed;inset:0;touch-action:none}
 #ui{position:fixed;left:0;right:0;bottom:max(20px,env(safe-area-inset-bottom));text-align:center;pointer-events:none;padding:0 20px}
-#ui[hidden],#enter[hidden]{display:none}
+#ui[hidden],#ui [hidden]{display:none!important}
+#test{pointer-events:auto;font:600 16px system-ui,sans-serif;margin:14px 0 0;padding:12px 24px;border:2px solid #dfe5fa;border-radius:30px;background:#27304f;color:#fff;cursor:pointer}
+#results{pointer-events:auto;user-select:text;white-space:pre-wrap;text-align:left;display:inline-block;margin:14px auto 0;padding:14px 20px;border-radius:14px;background:#181c32;font:16px/1.5 system-ui,sans-serif}
 #enter{pointer-events:auto;font:700 22px system-ui,sans-serif;padding:18px 36px;border:0;border-radius:40px;background:#ffd37a;color:#232843;cursor:pointer}
-#enter:focus-visible{outline:4px solid #fff}
+#enter:focus-visible,#test:focus-visible{outline:4px solid #fff}
 #note{margin:12px 0 0;font-size:15px;color:#dfe5fa}
 #live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 </style></head><body>
 <div id="stage"></div><div id="live" aria-live="polite"></div>
-<div id="ui"><button id="enter" hidden>Start in headset</button><p id="note"></p></div>
+<div id="ui"><button id="enter" hidden>Start in headset</button><p id="note"></p><button id="test" hidden>Smoothness test (1 minute)</button><br><pre id="results" hidden></pre></div>
 <script type="module">${js}</script></body></html>`);
 console.log(fs.statSync('index.html').size);

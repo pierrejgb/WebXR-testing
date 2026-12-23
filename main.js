@@ -38,6 +38,10 @@ const pick = a => a[Math.floor(Math.random() * a.length)];
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.xr.enabled = true;
+// Newer browsers have two ways to draw to the headset, and three picks the newer one. There three smooths the edges itself, which is only quick
+// with this extension (Meta's browser has it). Without it, as in Wolvic's Chromium version, that costs extra for every picture, so the game
+// hides the newer way from three and the browser smooths the edges.
+if (globalThis.XRWebGLBinding && !renderer.extensions.has('WEBGL_multisampled_render_to_texture')) Reflect.deleteProperty(XRWebGLBinding.prototype, 'createProjectionLayer');
 renderer.xr.setReferenceSpaceType('local-floor');
 document.getElementById('stage').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -49,7 +53,10 @@ const sun = new THREE.DirectionalLight(0xffe2b8, 2.2); sun.position.set(1.5, 4, 
 
 // Everything in the game lives in `root`: origin = nest, +z = toward the player.
 const root = new THREE.Group(); scene.add(root);
-const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...o });
+// Matte things use the simple kind of material, which is quicker to draw. Only shiny ones (low roughness) need the full kind.
+const mat = (color, { roughness = 0.85, ...o } = {}) => roughness < 0.5 ? new THREE.MeshStandardMaterial({ color, roughness, ...o }) : new THREE.MeshLambertMaterial({ color, ...o });
+const recolored = color => { const m = mat(color); m.userData.changes = true; return m; }; // for things that get a new color during play
+const painted = mat(0xffffff, { vertexColors: true });
 const mesh = (g, m, parent, p = [0, 0, 0], s = [1, 1, 1], r = [0, 0, 0]) => {
   if (g === ball && !parent.closeUp) { const big = Math.max(...s); g = big < 0.005 ? ballTiny : big < 0.013 ? ballSmall : ball; } // small things need less detail, except on the owl's face
   const o = new THREE.Mesh(g, m); o.position.set(...p); o.scale.set(...s); o.rotation.set(...r); parent.add(o); return o;
@@ -59,8 +66,9 @@ const ball = new THREE.SphereGeometry(1, 28, 20), ballSmall = new THREE.SphereGe
 /* ---------- Stump and nest ---------- */
 const stump = new THREE.Group(); root.add(stump);
 const trunk = mesh(new THREE.CylinderGeometry(0.15, 0.19, 1, 18), mat(0x6d4c3d), stump);
-mesh(new THREE.CylinderGeometry(0.147, 0.147, 0.012, 24), mat(0xd6ad7b), stump, [0, -0.052, 0]);
-mesh(new THREE.TorusGeometry(0.1, 0.003, 6, 30), mat(0xa77c52), stump, [0, -0.045, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
+const stumpTop = new THREE.Group(); stump.add(stumpTop);
+mesh(new THREE.CylinderGeometry(0.147, 0.147, 0.012, 24), mat(0xd6ad7b), stumpTop, [0, -0.052, 0]);
+mesh(new THREE.TorusGeometry(0.1, 0.003, 6, 30), mat(0xa77c52), stumpTop, [0, -0.045, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
 {
   const n = 110, twigs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0035, 0.0025, 0.1, 5), mat(0xffffff), n);
   const d = new THREE.Object3D(), c = new THREE.Color();
@@ -72,7 +80,7 @@ mesh(new THREE.TorusGeometry(0.1, 0.003, 6, 30), mat(0xa77c52), stump, [0, -0.04
     twigs.setColorAt(i, c.set(pick([0x8a6242, 0xa67c52, 0x73503a, 0xc29a68])));
   }
   stump.add(twigs);
-  mesh(ball, mat(0x73503a), stump, [0, -0.035, 0], [0.075, 0.018, 0.075]);
+  mesh(ball, mat(0x73503a), stumpTop, [0, -0.035, 0], [0.075, 0.018, 0.075]); fuse(stumpTop);
 }
 
 /* ---------- Egg ---------- */
@@ -95,7 +103,7 @@ function shell(top) {
   return new THREE.Mesh(g, shellMat);
 }
 const eggTop = shell(true), eggBottom = shell(false); egg.add(eggTop, eggBottom);
-const spotMat = mat(0x8fa7c9);
+const spotMat = recolored(0x8fa7c9);
 const spots = new THREE.Group(); eggTop.add(spots);
 [[0.55, 1.2], [0.9, 2.2], [0.8, 0.3], [1.05, 1.5], [0.7, 3.6], [1, 4.8], [0.6, 5.5]].forEach(([t, p]) => {
   const q = eggPoint(t, p); const s = mesh(ball, spotMat, spots, q.toArray(), [0.008, 0.008, 0.002]); s.lookAt(q.clone().multiplyScalar(2));
@@ -106,16 +114,20 @@ const crackDots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.0022, 6, 5)
 crackPts.forEach((c, i) => crackDots.setMatrixAt(i, new THREE.Matrix4().setPosition(c.p))); crackDots.frustumCulled = false; crackDots.count = 0; egg.add(crackDots);
 
 /* ---------- Owl ---------- */
-function fuse(group) { // joins a group's own meshes into one per material, so the headset has fewer things to draw
-  const parts = group.children.filter(o => o.isMesh);
-  for (const m of new Set(parts.map(o => o.material))) {
-    const same = parts.filter(o => o.material === m); if (same.length < 2) continue;
-    const joined = mergeGeometries(same.map(o => { o.updateMatrix(); return o.geometry.clone().applyMatrix4(o.matrix); }));
+function fuse(group) { // joins a group's own meshes into as few as possible, so the headset has fewer things to draw
+  const parts = group.children.filter(o => o.isMesh), plain = m => m.isMeshLambertMaterial && !m.vertexColors && !m.userData.changes && !m.emissive.getHex();
+  const kind = o => plain(o.material) ? painted : o.material; // matte colors are painted onto the shape itself, so different colors can share one mesh
+  for (const m of new Set(parts.map(kind))) {
+    const same = parts.filter(o => kind(o) === m); if (same.length < 2) continue;
+    const joined = mergeGeometries(same.map(o => {
+      o.updateMatrix(); const g = o.geometry.clone().applyMatrix4(o.matrix), c = o.material.color, n = g.attributes.position.count; if (m !== painted) return g;
+      g.deleteAttribute('uv'); g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: n * 3 }, (_, i) => [c.r, c.g, c.b][i % 3]), 3)); return g;
+    }));
     group.remove(...same); group.add(new THREE.Mesh(joined, m));
   }
 }
 const owl = new THREE.Group(), body = new THREE.Group(), head = new THREE.Group(); head.closeUp = true; root.add(owl); owl.add(body); body.add(head);
-const apricot = mat(0xf0a052, { roughness: 0.6 }), black = mat(0x17151f, { roughness: 0.15 }), lidMat = mat(0xffffff);
+const apricot = mat(0xf0a052, { roughness: 0.6 }), black = mat(0x17151f, { roughness: 0.15 }), lidMat = recolored(0xffffff);
 const amber = mat(0xffc13b, { roughness: 0.3, emissive: 0xff9d00, emissiveIntensity: 0.25 }), white = new THREE.MeshBasicMaterial({ color: 0xffffff });
 const plumage = mat(0xffffff, { vertexColors: true });
 // Paint is mixed from six numbers: a fixed red, green and blue, plus how much of the owl's dark, main and light color to add.
@@ -130,11 +142,11 @@ function form(w, h, shape, color, front) { // a ball pushed into shape and paint
   for (let i = 0; i < p.count; i++) { const d = V().fromBufferAttribute(p, i).normalize(), q = shape(d), c = color(q, d); p.setXYZ(i, q.x, q.y, q.z); fixed.push(...c.slice(0, 3)); dyed.push(...c.slice(3)); }
   g.setAttribute('fixed', new THREE.Float32BufferAttribute(fixed, 3)); g.setAttribute('dyed', new THREE.Float32BufferAttribute(dyed, 3)); g.computeVertexNormals(); return g;
 }
-const feather = (len, w, thick, from, to, edge, point = 0.5) => form(12, 9, d => { // hangs down from its root
+const feather = (len, w, thick, from, to, edge, point = 0.5) => form(10, 7, d => { // hangs down from its root
   const t = (1 - d.y) / 2; return V(d.x * w * (1 + 0.45 * Math.sin(Math.PI * Math.min(1, t * 1.15)) - (t > 0.7 ? (t - 0.7) * point : 0)), -len * t, d.z * thick);
 }, p => { const t = -p.y / len, c = mix(from, to, ss(t, 0.2, 1)); return edge ? mix(c, edge, ss(t, 0.8, 0.97)) : c; });
 const slim = y => 1 - 0.16 * y - 0.1 * y * y; // narrower toward the shoulders
-mesh(form(64, 44, d => V(d.x * 0.0485 * slim(d.y), 0.054 + d.y * 0.057, d.z * 0.044 * slim(d.y)),
+mesh(form(52, 36, d => V(d.x * 0.0485 * slim(d.y), 0.054 + d.y * 0.057, d.z * 0.044 * slim(d.y)),
   (p, d) => mix(mix(DARK, MAIN, ss(p.y, 0, 0.075)), CREAM, ss(d.z, 0.1, 0.2) * (1 - ss(Math.hypot(p.x / 0.0365, (p.y - 0.062) / 0.056), 0.9, 1.06))), true), plumage, body);
 [[0.092, 4], [0.079, 5], [0.066, 4], [0.053, 5], [0.041, 4]].forEach(([y, n], row) => { // overlapping chest feathers
   for (let i = 0; i < n; i++) {
@@ -159,7 +171,7 @@ const faceEnds = turn => {
   const key = turn.toFixed(4); if (outline.has(key)) return outline.get(key);
   let lo = 0, hi = 1.45; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2, p = onHead(m, turn); if (faceEdge(p.x, p.y) < 0) lo = m; else hi = m; } outline.set(key, lo); return lo;
 };
-mesh(form(96, 64, d => {
+mesh(form(84, 52, d => {
   const u = Math.acos(clamp(d.z, -1, 1)) / Math.PI, turn = Math.hypot(d.x, d.y) < 1e-6 ? 0 : Math.atan2(d.y, d.x), end = faceEnds(turn);
   const p = onHead(u < 0.45 ? end * (1 - (1 - u / 0.45) ** 1.7) : end + (Math.PI - end) * ((u - 0.45) / 0.55) ** 1.7, turn);
   if (p.z > 0) { const f = faceEdge(p.x, p.y); p.z += 0.0022 * Math.exp(-(((f - 0.001) / 0.0028) ** 2)) - 0.0025 * ss(-f, 0, 0.012); } return p; // raised rim, dished face
@@ -183,7 +195,7 @@ const lids = [], smiles = [], tufts = [], EYE = 0.0152;
 });
 fuse(head);
 // The beak: a solid, rounded drop that bulges forward and curves down to a point, with a small lower half tucked behind it
-const beak = mesh(new THREE.SphereGeometry(1, 24, 20), apricot, head, [0, 0.0165, 0.0455]);
+const beak = mesh(new THREE.SphereGeometry(1, 18, 16), apricot, head, [0, 0.0165, 0.0455]);
 {
   const p = beak.geometry.attributes.position, wide = t => t < 0.36 ? Math.sin(t / 0.36 * Math.PI / 2) ** 0.75 : Math.cos((t - 0.36) / 0.64 * Math.PI / 2) ** 0.9;
   for (let i = 0; i < p.count; i++) {
@@ -297,7 +309,7 @@ function animateButtons(dt) {
 /* ---------- Dressing up: hats and a scarf on a little branch, for free play after the ending ---------- */
 // Each one is modeled where the owl wears it: hats around the top of the head (between the ear tufts), the scarf around the neck.
 const hats = [], coral = mat(0xe8604c), butter = mat(0xffd978), mint = mat(0x58c4ae), ink = mat(0x2b2a3a, { roughness: 0.6 }), cloth = mat(0xfff1da), leaf = mat(0x6fae5c), petal = mat(0xf59ab5);
-const bead = new THREE.SphereGeometry(1, 12, 9), HAT_SCALE = 1.4; // the grown owl's size, so nothing changes size when it is put on
+const bead = new THREE.SphereGeometry(1, 12, 9), dot = new THREE.SphereGeometry(1, 8, 6), leaves = new THREE.SphereGeometry(1, 22, 15), HAT_SCALE = 1.4; // the grown owl's size, so nothing changes size when it is put on
 function addHat(title, slot, spot, turn, home, make) { // slot: 'head' or 'neck'; home: its place on the branch
   const g = new THREE.Group(); make(g); fuse(g); g.visible = false; root.add(g);
   hats.push({ g, title, slot, spot: V(...spot), turn: new THREE.Euler(...turn), home: V(...home), by: null, worn: false, away: true });
@@ -305,7 +317,7 @@ function addHat(title, slot, spot, turn, home, make) { // slot: 'head' or 'neck'
 addHat('party hat', 'head', [0, 0.0585, 0.001], [-0.08, 0, 0.1], [-0.185, 0.0, 0.135], g => {
   for (let i = 0; i < 5; i++) mesh(new THREE.CylinderGeometry(0.0172 * (1 - (i + 1) / 5.4), 0.0172 * (1 - i / 5.4), 0.0082, 24), i % 2 ? butter : mint, g, [0, 0.0041 + i * 0.0082, 0]);
   mesh(bead, coral, g, [0, 0.043, 0], [0.0062, 0.0062, 0.0062]);
-  for (let i = 0; i < 14; i++) mesh(bead, coral, g, [Math.cos(i / 14 * 6.283) * 0.0172, 0.0005, Math.sin(i / 14 * 6.283) * 0.0172], [0.0034, 0.0028, 0.0034]);
+  for (let i = 0; i < 14; i++) mesh(dot, coral, g, [Math.cos(i / 14 * 6.283) * 0.0172, 0.0005, Math.sin(i / 14 * 6.283) * 0.0172], [0.0034, 0.0028, 0.0034]);
 });
 addHat('top hat', 'head', [0, 0.0575, -0.001], [-0.1, 0, -0.12], [-0.262, 0.062, 0.085], g => {
   mesh(new THREE.CylinderGeometry(0.0255, 0.0255, 0.0022, 32), ink, g, [0, 0.001, 0]); mesh(new THREE.TorusGeometry(0.0255, 0.0018, 8, 32), ink, g, [0, 0.0016, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
@@ -315,7 +327,7 @@ addHat('flower crown', 'head', [0, 0.05, -0.002], [-0.16, 0, 0], [-0.215, 0.138,
   mesh(new THREE.TorusGeometry(1, 0.075, 8, 40), leaf, g, [0, 0, 0], [0.0375, 0.0335, 0.036], [Math.PI / 2, 0, 0]);
   for (let i = 0; i < 9; i++) { // five petals and a middle, facing outward
     const a = (i + 0.5) / 9 * Math.PI * 2 + Math.PI / 2, f = new THREE.Group(), big = i % 2 ? 0.85 : 1.1; f.position.set(Math.cos(a) * 0.039, 0.002, Math.sin(a) * 0.035); f.rotation.set(-0.5, Math.PI / 2 - a, 0, 'YXZ'); f.updateMatrix();
-    const add = (m, p, r) => { const o = mesh(bead, m, g); o.scale.set(...r); o.position.set(...p); o.updateMatrix(); o.matrix.premultiply(f.matrix); o.matrix.decompose(o.position, o.quaternion, o.scale); };
+    const add = (m, p, r) => { const o = mesh(dot, m, g); o.scale.set(...r); o.position.set(...p); o.updateMatrix(); o.matrix.premultiply(f.matrix); o.matrix.decompose(o.position, o.quaternion, o.scale); };
     for (let k = 0; k < 5; k++) add([cloth, petal, coral][i % 3], [Math.cos(k * 1.2566) * 0.0042 * big, Math.sin(k * 1.2566) * 0.0042 * big, 0], [0.0032 * big, 0.0032 * big, 0.0016]); add(butter, [0, 0, 0.0012], [0.0026 * big, 0.0026 * big, 0.0018]);
   }
 });
@@ -357,7 +369,7 @@ const upright = new THREE.Quaternion();
 /* ---------- Fetch: a squeaky toy mouse, for free play after the ending ---------- */
 // mode: home (on its shelf), held (in a hand), air (tossed), down (landed, the owl is on its way), beak (being brought back)
 const toy = { g: new THREE.Group(), mode: 'home', by: null, aimed: false, t: 0, home: V(0.215, 0.189, -0.01), start: V(), from: V(), to: V(), stand: V(), rise: 0, time: 1, due: false, rest: 0, fetched: 0 }, TOY_SCALE = 1.3, TAIL = 0.054;
-const toyMain = mat(0xffffff), toyTrim = mat(0xffffff), toyShade = mesh(new THREE.CircleGeometry(0.035, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }), root, [0, 0, 0], [1, 1, 1], [-Math.PI / 2, 0, 0]);
+const toyMain = recolored(0xffffff), toyTrim = recolored(0xffffff), toyShade = mesh(new THREE.CircleGeometry(0.035, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }), root, [0, 0, 0], [1, 1, 1], [-Math.PI / 2, 0, 0]);
 { // +z is its nose
   const g = toy.g; root.add(g); g.visible = toyShade.visible = false;
   mesh(ball, toyMain, g, [0, 0, -0.003], [0.0145, 0.0132, 0.021]); mesh(ball, toyMain, g, [0, -0.001, 0.0135], [0.0098, 0.0092, 0.0145], [0.12, 0, 0]); mesh(bead, coral, g, [0, -0.002, 0.0285], [0.0029, 0.0027, 0.0025]);
@@ -454,9 +466,9 @@ const leafA = mat(0x5f9e4f), leafB = mat(0x7dbb5c), bark = mat(0x7a553f);
 const trees = [0, 1, 2].map(() => {
   const g = new THREE.Group(), crown = new THREE.Group(); g.add(crown); g.visible = false; root.add(g);
   [[-0.17, 0.08, 0, 0.12], [0.17, 0.08, 0, 0.12], [0, 0.14, -0.16, 0.15], [-0.11, 0.25, -0.08, 0.11], [0.11, 0.25, -0.08, 0.11], [0, 0.32, -0.1, 0.11], [0, -0.08, -0.02, 0.15]]
-    .forEach(([x, y, z, r]) => mesh(ball, leafA, crown, [x, y, z], [r, r, r]));
+    .forEach(([x, y, z, r]) => mesh(leaves, leafA, crown, [x, y, z], [r, r, r]));
   [[-0.09, -0.01, 0.13, 0.095], [0.09, -0.01, 0.13, 0.095], [0, -0.03, 0.15, 0.1], [-0.17, -0.05, 0.07, 0.09], [0.17, -0.05, 0.07, 0.09]]
-    .forEach(([x, y, z, r]) => mesh(ball, leafB, crown, [x, y, z], [r, r, r]));
+    .forEach(([x, y, z, r]) => mesh(leaves, leafB, crown, [x, y, z], [r, r, r]));
   fuse(crown);
   const stem = mesh(new THREE.CylinderGeometry(0.03, 0.045, 1, 12), bark, g);
   return { g, crown, stem, at: V(), dir: V(), size: 0, sizeTo: 0, shake: 0 };
@@ -484,10 +496,32 @@ const rustle = t => { if (t.shake < 0.2) { t.shake = 1; sfx.rustle(t.at); } };
 /* ---------- Caption panel ---------- */
 const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 380;
 const cx = cv.getContext('2d'), panelTex = new THREE.CanvasTexture(cv); panelTex.colorSpace = THREE.SRGBColorSpace; panelTex.anisotropy = 4;
-const panelHome = V(0, 0.37, -0.12), panelAt = panelHome.clone(); // where the panel should be; it follows the action during hide-and-seek
+const panelHome = V(0, 0.37, -0.12), panelAt = panelHome.clone(); // where the panel should be: over the nest, unless the player has turned away from it
 const panel = mesh(new THREE.PlaneGeometry(0.5, 0.5 * 380 / 1024), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }), root, [0, 0.37, -0.12]);
 let capKey = '';
+// The panel lives over the nest. Players who turn away and can't see it get it in front of them once they stop turning; it never chases a moving head.
+const sign = { key: '', read: 0, lost: 0, back: 0, was: V(0, 0, -1), turning: 0 };
+const yawOf = d => Math.atan2(d.x, -d.z), offTo = p => Math.abs(swing(yawOf(p.clone().sub(headPos)) - yawOf(gaze))); // how far the player has turned away from a place
+function bringPanel(dir) { // about a meter in front, a little below or above eye level, wherever it doesn't cover the owl
+  const flat = dir.clone().setY(0); if (flat.length() < 0.2) return; flat.normalize();
+  const owlward = headAt().sub(headPos), [low, high] = [-0.3, 0.24].map(y => headPos.clone().add(flat).add(V(0, y, 0))), clear = p => p.clone().sub(headPos).angleTo(owlward);
+  const spot = clear(low) > 0.32 || clear(low) > clear(high) ? low : high; if (spot.distanceTo(panelAt) > 0.3) panelAt.copy(spot); sign.lost = sign.back = 0;
+}
+function movePanel(dt) {
+  const at = panel.position, ink = panel.material;
+  if (!renderer.xr.isPresenting) { at.copy(panelHome); panelAt.copy(panelHome); panel.rotation.set(0, 0, 0); ink.opacity = 1; return; }
+  sign.turning += (gaze.angleTo(sign.was) / Math.max(dt, 0.004) - sign.turning) * (1 - Math.exp(-6 * dt)); sign.was.copy(gaze);
+  const wide = handheld ? 0.3 : 0.6, front = headPos.clone().sub(panelHome).normalize().z > 0.25, home = panelAt.equals(panelHome); // front: standing where the panel over the nest can be read
+  if (sign.key !== capKey) { sign.key = capKey; sign.read = 0; }
+  if (offTo(at) < wide && (front || !home)) { sign.read += dt; sign.lost = 0; } else if (sign.turning < 0.6) sign.lost += dt;
+  if (state !== 'ready' && !trial && sign.lost > (sign.read < 1.5 ? 1 : state === 'hide' ? 2.5 : Infinity)) bringPanel(gaze); // something new to read, or a player who may be lost
+  sign.back = !home && front && offTo(panelHome) < 0.4 && !(state === 'hide' && seek.phase === 'found') ? sign.back + dt : 0; if (sign.back > 0.8) panelAt.copy(panelHome);
+  const jump = at.distanceTo(panelAt) > 0.25; ink.opacity = clamp(ink.opacity + (jump ? -5 : 4) * dt, 0, 1); // it fades out and in again somewhere else, rather than flying through the room
+  if (!jump) at.lerp(panelAt, 1 - Math.exp(-5 * dt)); else if (!ink.opacity) at.copy(panelAt);
+  const away = at.distanceTo(panelHome) > 0.02; panel.rotation.set(away ? 0 : -0.08, away ? Math.atan2(headPos.x - at.x, headPos.z - at.z) : 0, 0);
+}
 function caption(title, text, dots = -1) {
+  if (trial && !trial.saying) return; // the smoothness test has the sign to itself
   const key = title + text + dots; if (key === capKey) return; capKey = key;
   cx.clearRect(0, 0, 1024, 380);
   cx.fillStyle = 'rgba(24,28,50,0.93)'; cx.beginPath(); cx.roundRect(8, 8, 1008, 364, 48); cx.fill();
@@ -572,8 +606,8 @@ const headPos = V(0, 0.3, 0.65), headW = V(), headDir = V(), gaze = V(0, 0, -1);
 function readInput(dt) {
   root.updateMatrixWorld();
   const xr = renderer.xr.isPresenting;
-  const cam = camera; // three copies the headset pose onto this camera
-  cam.getWorldPosition(headW); cam.getWorldDirection(headDir); headPos.copy(headW); root.worldToLocal(headPos); gaze.copy(headDir).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
+  if (xr) renderer.xr.updateCamera(camera); // three normally does this while drawing, which is too late: everything here would use the head position from the picture before
+  camera.getWorldPosition(headW); camera.getWorldDirection(headDir); headPos.copy(headW); root.worldToLocal(headPos); gaze.copy(headDir).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
   ctl.forEach(({ c, g, h }, i) => {
     const H = hands[i]; H.active = false; if (!xr || !H.src) return;
     const a = h.joints?.['index-finger-tip'], b = h.joints?.['thumb-tip'];
@@ -619,9 +653,9 @@ let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0,
 const go = s => { state = s; T = 0; };
 const seek = { round: 0, phase: 'grow', t: 0, look: 0, held: 0, hoot: 0, trail: null };
 const seekTo = phase => { seek.phase = phase; seek.t = seek.look = seek.held = seek.hoot = 0; seek.trail = null; };
-const endSeek = () => { trees.forEach(t => { t.sizeTo = 0; }); O.sizeTo = 1.4; panelAt.copy(panelHome); };
+const endSeek = () => { trees.forEach(t => { t.sizeTo = 0; }); O.sizeTo = 1.4; };
 function reset() {
-  endSeek(); trees.forEach(t => { t.size = 0; }); seek.round = 0; seekTo('grow'); panel.position.copy(panelHome);
+  endSeek(); trees.forEach(t => { t.size = 0; }); seek.round = 0; seekTo('grow'); panel.position.copy(panelHome); panelAt.copy(panelHome);
   go('ready'); warm = perch = fed = caught = both = 0;
   egg.visible = true; egg.position.set(0, 0.045, 0); egg.scale.setScalar(1); eggTop.visible = true; eggTop.position.set(0, 0, 0); eggTop.rotation.set(0, 0, 0); eggBottom.scale.setScalar(1); crackDots.visible = true; crackDots.count = 0; shellMat.emissiveIntensity = 0;
   Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0, yaw: 0, face: 0, turn: 0, noticed: false }); buddy = null; idle = 0; hands.forEach(h => { h.fresh = true; h.wait = 0; }); wow = 0; tried = null; found = false; favorite = pick(hats.filter(x => x.slot === 'head')); O.dance = 0; ask(0); resetToy(); branchSize = 0; hats.forEach(x => { takeOff(x); x.by = null; x.g.visible = false; x.g.position.copy(x.home); x.g.scale.setScalar(0.001); }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
@@ -794,7 +828,7 @@ function hideAndSeek(dt, hs, clicked, guide, touch) {
     trees.forEach(t => { if (t !== tree) { const p = t.at.clone().add(V(0, 0.13 * k, 0)); if (picked(p)) rustle(t); } });
     if (seek.t > 1 && (seek.look > 0.5 || picked(spot))) {
       burst(spot, 35, GOLD); sfx.win(); O.hop = 1; seekTo('found');
-      if (xr) panelAt.copy(headPos).addScaledVector(tree.dir, 1).setY(headPos.y + (tree.at.y > headPos.y ? -0.02 : 0.24));
+      if (xr) bringPanel(tree.dir);
     } else if (xr && seek.t > HINT_SECONDS) { // a comet of sparkles leads from where they look to the owl
       if (!seek.trail || seek.trail.u > 1.2) seek.trail = { u: 0, from: gaze.clone() };
       const c = seek.trail; c.u += dt / 1.5;
@@ -998,61 +1032,107 @@ function fit() {
   camera.position.set(0, 1.19 + dist * 0.12, dist); camera.lookAt(0, 1.165, 0); camera.updateProjectionMatrix();
 }
 addEventListener('resize', fit); reset(); placeRoot(); fit();
-// Smoothness in the headset: ask for 90 pictures a second at full sharpness, and step down only if this headset can't keep up.
-// Add ?fps to the page's address to see how it is doing while playing.
-const PACES = [[90, 0], [90, 1], [72, 1]], pace = { at: 0, on: false, frames: 0, late: 0, bad: 0, since: 0, share: 0 }; // [pictures per second, how much the edges of the view may blur: 0 to 1]
-const targetRate = () => renderer.xr.getSession()?.frameRate || 72;
+// Smoothness in the headset. Browsers that offer the controls are asked for 90 pictures a second at full sharpness, and the game steps down
+// if the headset can't keep up. Others, such as both versions of Wolvic, offer no such controls, so there the game draws a smaller picture instead.
+// Add ?fps to the page's address to see how it is doing while playing, and to get a smoothness test on the start page.
+const EASY_SIZE = 0.8; let easy = false; // easy: true in a headset browser without those controls
+const PACES = [[90, 0], [90, 1], [72, 1]], pace = { at: 0, on: false, bad: 0, wait: 0, share: 0, rate: 0, gaps: [], busy: 0 }; // [pictures per second, how much the edges of the view may blur: 0 to 1]
+const sum = a => a.reduce((x, y) => x + y, 0);
+function screenRate(gaps) { // how often the screen refreshes. Not every browser says, but the shortest gaps between pictures show it.
+  const told = renderer.xr.getSession()?.frameRate; if (told) return told;
+  const short = [...gaps].sort((a, b) => a - b).slice(0, Math.ceil(gaps.length / 2)), typical = 1 / short[short.length >> 1]; // the middle of the shorter half
+  return [60, 72, 90, 120].reduce((a, b) => Math.abs(b - typical) < Math.abs(a - typical) ? b : a);
+}
+const rating = (gaps, rate) => ({ speed: gaps.length / sum(gaps), late: gaps.filter(g => g > 1.5 / rate).length / gaps.length });
 function setPace(i) {
-  const s = renderer.xr.getSession(); if (!s) return; Object.assign(pace, { at: i, on: true, frames: 0, late: 0, bad: 0, since: -2 }); // -2: give a change two seconds to settle
+  const s = renderer.xr.getSession(); if (!s) return; Object.assign(pace, { at: i, on: true, bad: 0, wait: 2, gaps: [], busy: 0 }); // give a change two seconds to settle
   renderer.xr.setFoveation(PACES[i][1]);
   const best = Math.max(0, ...[...(s.supportedFrameRates ?? [])].filter(r => r <= PACES[i][0] + 1)); if (best && best !== s.frameRate) s.updateTargetFrameRate?.(best)?.catch(() => {});
 }
-function watchPace(gone) { // gone: seconds since the last picture
+function watchPace(gone, busy) { // seconds since the last picture, and how long the game worked on it
   if (!pace.on || gone > 0.5 || renderer.xr.getSession()?.visibilityState !== 'visible') return; // pauses and the headset's own menu don't count
-  pace.since += gone; if (pace.since < 0) return;
-  pace.frames++; if (gone > 1.5 / targetRate()) pace.late++; if (pace.since < 2) return;
-  pace.share = pace.late / pace.frames; const speed = pace.frames / pace.since; pace.bad = pace.share > 0.1 || speed < targetRate() * 0.9 ? pace.bad + 1 : 0; if (readout) report(speed);
-  pace.since = pace.frames = pace.late = 0; if (pace.bad > 2 && pace.at < PACES.length - 1) setPace(pace.at + 1);
+  if (pace.wait > 0) { pace.wait -= gone; return; }
+  pace.gaps.push(gone); pace.busy += busy; if (sum(pace.gaps) < 2) return;
+  const told = renderer.xr.getSession().frameRate; pace.rate = told || Math.max(pace.rate, screenRate(pace.gaps));
+  const { speed, late } = rating(pace.gaps, pace.rate); pace.share = late; pace.bad = late > 0.1 || speed < pace.rate * 0.9 ? pace.bad + 1 : 0;
+  if (readout) report(speed, pace.busy / pace.gaps.length); pace.gaps = []; pace.busy = 0;
+  if (!easy && pace.bad > 2 && pace.at < PACES.length - 1) setPace(pace.at + 1);
 }
-const readout = /[?&]fps\b/.test(location.search) ? document.createElement('canvas') : null; let report;
+const readout = /[?&]fps\b/.test(location.search) ? document.createElement('canvas') : null; let report, readoutSign;
 if (readout) {
   readout.width = 1024; readout.height = 128; const x = readout.getContext('2d'), t = new THREE.CanvasTexture(readout); t.colorSpace = THREE.SRGBColorSpace;
-  mesh(new THREE.PlaneGeometry(0.36, 0.045), new THREE.MeshBasicMaterial({ map: t }), root, [0, 0.5, -0.12]);
-  report = speed => { x.fillStyle = '#181c32'; x.fillRect(0, 0, 1024, 128); x.fillStyle = '#ffffff'; x.font = '500 50px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillText(`${speed.toFixed(0)} of ${targetRate().toFixed(0)} per second · ${(pace.share * 100).toFixed(1)}% late · setting ${pace.at + 1}`, 512, 66, 990); t.needsUpdate = true; };
+  readoutSign = mesh(new THREE.PlaneGeometry(0.4, 0.05), new THREE.MeshBasicMaterial({ map: t }), root, [0, 0.5, -0.12]);
+  report = (speed, busy) => { x.fillStyle = '#181c32'; x.fillRect(0, 0, 1024, 128); x.fillStyle = '#ffffff'; x.font = '500 50px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(`${speed.toFixed(0)} of ${pace.rate.toFixed(0)} per second · ${(pace.share * 100).toFixed(0)}% late · ${(busy * 1000).toFixed(1)} ms · ${easy ? 'size ' + EASY_SIZE * 100 + '%' : 'setting ' + (pace.at + 1)}`, 512, 66, 990); t.needsUpdate = true; };
+}
+
+/* ---------- Smoothness test (only with ?fps) ---------- */
+// Shows the finished owl in different ways for a few seconds each and measures every one. Tells apart "the game is too heavy" from "the browser is slow".
+const TESTS = [ // [name, show the game?, picture size, smooth edges?]
+  ['Sign only', false, 1, true], ['Whole game', true, 1, true], ['Whole game, rough edges', true, 1, false], ['Whole game, 80% size', true, 0.8, true], ['Whole game, 60% size', true, 0.6, true], ['Sign only, 60% size', false, 0.6, true]];
+let trial = null;
+function startTrial() {
+  const base = renderer.xr.getBaseLayer(), swaps = typeof XRWebGLLayer !== 'undefined' && base instanceof XRWebGLLayer; // some browsers can't change the picture size while running
+  setPace(0); pace.on = false; trial = { i: -1, t: 0, gaps: [], busy: 0, list: swaps ? TESTS : TESTS.slice(0, 2), done: [], base, size: [base.framebufferWidth ?? base.textureWidth, base.framebufferHeight ?? base.textureHeight] };
+}
+function nextTrial() {
+  trial.i++; trial.t = 0; trial.gaps = []; trial.busy = 0; const now = trial.list[trial.i], s = renderer.xr.getSession(); if (!now) { s.end(); return; }
+  const [title, , size, smooth] = now, was = trial.list[trial.i - 1]; trial.saying = true; caption(`Test ${trial.i + 1} of ${trial.list.length}`, title + '. Slowly look left and right until the test ends.'); trial.saying = false;
+  if (trial.list === TESTS && was && (was[2] !== size || was[3] !== smooth)) s.updateRenderState({ baseLayer: size === 1 && smooth ? trial.base : new XRWebGLLayer(s, renderer.getContext(), { alpha: true, depth: true, stencil: false, antialias: smooth, framebufferScaleFactor: size }) });
+}
+function watchTrial(gone, busy) {
+  if (gone > 0.5 || renderer.xr.getSession()?.visibilityState !== 'visible') return;
+  if (trial.i < 0) { // first the nest finds its place in front of the player, then the grown owl appears in it
+    if (state === 'ready' && T > 0.8) { go('finale'); egg.visible = false; Object.assign(O, { size: 1.4, sizeTo: 1.4, grow: 1, growTo: 1 }); nextTrial(); }
+    return;
+  }
+  trial.t += gone; if (trial.t < 3) return; trial.gaps.push(gone); trial.busy += busy;
+  if (trial.t > 9) { trial.done.push({ title: trial.list[trial.i][0], gaps: trial.gaps, busy: trial.busy / trial.gaps.length }); nextTrial(); }
+}
+function drawTrial(frame) { // like the normal drawing, but into the picture being tested
+  const layer = renderer.xr.getSession()?.renderState.baseLayer, hidden = trial.list[trial.i]?.[1] ? [] : root.children.filter(o => o !== panel && o.visible);
+  if (layer && layer !== trial.base) {
+    const t = renderer.getRenderTarget(), views = frame.getViewerPose(renderer.xr.getReferenceSpace())?.views ?? [], w = layer.framebufferWidth, h = layer.framebufferHeight;
+    t.width = w; t.height = h; t.viewport.set(0, 0, w, h); t.scissor.set(0, 0, w, h); renderer.setRenderTargetFramebuffer(t, layer.framebuffer); renderer.setRenderTarget(t);
+    renderer.xr.getCamera().cameras.forEach((c, i) => { const v = views[i] && layer.getViewport(views[i]); if (v) c.viewport.set(v.x, v.y, v.width, v.height); });
+  }
+  panel.visible = true; hidden.forEach(o => { o.visible = false; }); renderer.render(scene, camera); hidden.forEach(o => { o.visible = true; });
+}
+function endTrial() { // the results wait on the page for when the headset view closes
+  const { done, size } = trial, rate = done.length ? Math.max(...done.map(d => screenRate(d.gaps))) : 0; trial = null; const out = document.getElementById('results'); out.hidden = false;
+  out.textContent = done.length ? ['Smoothness test results', `Screen: ${rate.toFixed(0)} pictures per second`, `Browser: ${navigator.userAgent.match(/(Firefox|OculusBrowser|Chrome)\/\d+/)?.[0] ?? 'unknown'}, full picture ${size.join(' × ')}`, '',
+    ...done.map((d, i) => { const r = rating(d.gaps, rate); return `${i + 1}. ${d.title}: ${r.speed.toFixed(0)} per second, ${(r.late * 100).toFixed(0)}% late, ${(d.busy * 1000).toFixed(1)} ms`; })].join('\n') : 'The smoothness test stopped before the first result.';
 }
 let last = 0;
-const step = dt => { readInput(dt); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateButtons(dt); animateToy(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
-renderer.setAnimationLoop(t => {
-  if (renderer.xr.isPresenting) watchPace((t - last) / 1000);
-  const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t;
-  step(dt);
-  if (renderer.xr.isPresenting) {
-    panel.position.lerp(panelAt, 1 - Math.exp(-5 * dt)); const away = panel.position.distanceTo(panelHome) > 0.02;
-    panel.rotation.set(away ? 0 : -0.08, away ? Math.atan2(headPos.x - panel.position.x, headPos.z - panel.position.z) : 0, 0);
-  } else { panel.position.copy(panelHome); panel.rotation.set(0, 0, 0); }
-  renderer.render(scene, camera);
+const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateButtons(dt); animateToy(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
+renderer.setAnimationLoop((t, frame) => {
+  const began = performance.now(), gone = (t - last) / 1000, dt = Math.min(0.05, gone || 0.016); last = t;
+  step(dt); movePanel(dt);
+  if (trial) drawTrial(frame); else renderer.render(scene, camera);
+  const busy = (performance.now() - began) / 1000; if (trial) watchTrial(gone, busy); else if (renderer.xr.isPresenting) watchPace(gone, busy);
 });
-const ui = document.getElementById('ui'), enter = document.getElementById('enter'), note = document.getElementById('note');
+const ui = document.getElementById('ui'), enter = document.getElementById('enter'), testing = document.getElementById('test'), note = document.getElementById('note');
 let mode = null;
 async function check() {
   try { if (await navigator.xr?.isSessionSupported('immersive-ar')) mode = 'immersive-ar'; else if (await navigator.xr?.isSessionSupported('immersive-vr')) mode = 'immersive-vr'; } catch { /* no headset */ }
-  if (mode) { enter.hidden = false; enter.textContent = mode === 'immersive-ar' ? 'Start in your room' : 'Start in headset'; note.textContent = 'Clear some space around you, then start.'; }
+  if (mode) { enter.hidden = false; testing.hidden = !readout; enter.textContent = mode === 'immersive-ar' ? 'Start in your room' : 'Start in headset'; note.textContent = 'Clear some space around you, then start.'; }
   else if (document.featurePolicy?.allowsFeature?.('xr-spatial-tracking') === false) note.textContent = 'Preview mode. This website blocks headset mode, so the full game needs a different host.';
   else if (/Android/.test(navigator.userAgent) && /Firefox|SamsungBrowser|OPR\/|EdgA|DuckDuckGo/.test(navigator.userAgent)) note.textContent = 'Preview mode. To play in your room, open this page in Chrome.';
   else note.textContent = 'Preview mode. To play in your room, open this page in the web browser on your headset.';
 }
 check();
-enter.onclick = async () => {
-  audioOn(); enter.disabled = true;
+const begin = async test => {
+  audioOn(); enter.disabled = testing.disabled = true;
   try {
     const s = await navigator.xr.requestSession(mode, { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
-    handheld = s.interactionMode === 'screen-space';
+    handheld = s.interactionMode === 'screen-space'; easy = !handheld && !s.frameRate && !s.supportedFrameRates?.length;
+    renderer.xr.setFramebufferScaleFactor(easy && !test ? EASY_SIZE : 1);
     if (mode === 'immersive-ar') scene.background = null;
-    s.addEventListener('end', () => { scene.background = BG; ui.hidden = false; enter.disabled = false; handheld = pointing = pinchEvents = pace.on = false; hands.forEach(releaseAll); reset(); setTimeout(() => { placeRoot(); fit(); }, 50); });
-    await renderer.xr.setSession(s); ui.hidden = true; reset(); setPace(0);
-  } catch (e) { enter.disabled = false; note.textContent = e.name === 'NotAllowedError' || e.name === 'SecurityError'
+    s.addEventListener('end', () => { if (trial) endTrial(); scene.background = BG; ui.hidden = false; enter.disabled = testing.disabled = false; handheld = pointing = pinchEvents = pace.on = false; hands.forEach(releaseAll); reset(); setTimeout(() => { placeRoot(); fit(); }, 50); });
+    await renderer.xr.setSession(s); ui.hidden = true; reset(); if (test) startTrial(); else setPace(0);
+  } catch (e) { enter.disabled = testing.disabled = false; note.textContent = e.name === 'NotAllowedError' || e.name === 'SecurityError'
     ? 'The game needs permission to use your room and your hands. Press start again and choose Allow. If nothing asks you, allow it in the browser\'s settings for this site.'
     : 'Could not start: ' + e.message; }
 };
-window.__owl = { step, pace, setPace, grip, TAIL, nearToy, facing, button: again.g, buttons, eggPos, toy, get asking() { return asking; }, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, branch, owl, dressOwl, OWL_COLORS, get worn() { return worn; }, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
+enter.onclick = () => begin(false); testing.onclick = () => begin(true);
+window.__owl = { step, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, button: again.g, buttons, eggPos, toy, get asking() { return asking; }, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, branch, owl, dressOwl, OWL_COLORS, get worn() { return worn; }, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
