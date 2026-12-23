@@ -1,0 +1,439 @@
+import * as THREE from 'three';
+
+/* ---------- Settings that are safe to tweak ---------- */
+const WORMS = 3, STARS = 5, WARM_SECONDS = 5, PERCH_SECONDS = 4;
+const REACH_NEAR = 0.44, REACH_FAR = 0.55; // meters from the player to the nest: short or seated players, tall standing players
+const GRAB_FRESH = 0.16, GRAB_HELD = 0.08, GRAB_AIM = 0.07, FEED_RADIUS = 0.08; // how forgiving worm grabbing and feeding are
+const NAMES_A = ['Biscuit', 'Pickle', 'Waffle', 'Juniper', 'Pebble', 'Mango', 'Clover', 'Noodle', 'Maple', 'Ziggy'];
+const NAMES_B = ['Comet', 'Moonbeam', 'Thunder', 'Whisper', 'Starling', 'Drizzle', 'Lantern', 'Tumble'];
+
+/* ---------- Basics ---------- */
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const clamp = THREE.MathUtils.clamp, rand = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.getElementById('stage').appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const BG = new THREE.Color(0x27304f);
+scene.background = BG;
+const camera = new THREE.PerspectiveCamera(45, 1, 0.02, 30);
+scene.add(new THREE.HemisphereLight(0xfff4e0, 0x56607f, 2.3));
+const sun = new THREE.DirectionalLight(0xffe2b8, 2.2); sun.position.set(1.5, 4, 2.5); scene.add(sun);
+
+// Everything in the game lives in `root`: origin = nest, +z = toward the player.
+const root = new THREE.Group(); scene.add(root);
+const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...o });
+const mesh = (g, m, parent, p = [0, 0, 0], s = [1, 1, 1], r = [0, 0, 0]) => {
+  const o = new THREE.Mesh(g, m); o.position.set(...p); o.scale.set(...s); o.rotation.set(...r); parent.add(o); return o;
+};
+const ball = new THREE.SphereGeometry(1, 28, 20), cone = new THREE.ConeGeometry(1, 1, 14);
+
+/* ---------- Stump and nest ---------- */
+const stump = new THREE.Group(); root.add(stump);
+const trunk = mesh(new THREE.CylinderGeometry(0.15, 0.19, 1, 18), mat(0x6d4c3d), stump);
+mesh(new THREE.CylinderGeometry(0.147, 0.147, 0.012, 24), mat(0xd6ad7b), stump, [0, -0.052, 0]);
+mesh(new THREE.TorusGeometry(0.1, 0.003, 6, 30), mat(0xa77c52), stump, [0, -0.045, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
+{
+  const n = 110, twigs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0035, 0.0025, 0.1, 5), mat(0xffffff), n);
+  const d = new THREE.Object3D(), c = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2 * 5, t = rand(0, 1);
+    d.position.set(Math.cos(a) * (0.066 + t * 0.03), -0.035 + t * 0.045, Math.sin(a) * (0.066 + t * 0.03));
+    d.rotation.set(Math.PI / 2 + rand(-0.3, 0.3), 0, a + rand(-0.35, 0.35), 'XYZ');
+    d.updateMatrix(); twigs.setMatrixAt(i, d.matrix);
+    twigs.setColorAt(i, c.set(pick([0x8a6242, 0xa67c52, 0x73503a, 0xc29a68])));
+  }
+  stump.add(twigs);
+  mesh(ball, mat(0x73503a), stump, [0, -0.035, 0], [0.075, 0.018, 0.075]);
+}
+
+/* ---------- Egg ---------- */
+const egg = new THREE.Group(); root.add(egg);
+const shellMat = mat(0xf6ead2, { emissive: 0xff9a3d, emissiveIntensity: 0, roughness: 0.5, side: THREE.DoubleSide });
+const R = 0.062;
+const eggPoint = (th, ph, k = 1) => { // th from top
+  const r = R * Math.sin(th) * (1 - 0.13 * Math.cos(th)) * k;
+  return V(r * Math.cos(ph), R * 1.3 * Math.cos(th) * k, r * Math.sin(ph));
+};
+const zig = ph => 1.35 + 0.13 * Math.asin(Math.sin(ph * 9)) / 1.57;
+function shell(top) {
+  const g = new THREE.BufferGeometry(), p = [], ix = [], W = 72, H = 18;
+  for (let j = 0; j <= H; j++) for (let i = 0; i <= W; i++) {
+    const ph = i / W * Math.PI * 2, z = zig(ph), th = top ? z * j / H : z + (Math.PI - z) * j / H;
+    p.push(...eggPoint(th, ph));
+    if (i < W && j < H) { const a = j * (W + 1) + i, b = a + W + 1; ix.push(a, a + 1, b, b, a + 1, b + 1); }
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.computeVertexNormals();
+  return new THREE.Mesh(g, shellMat);
+}
+const eggTop = shell(true), eggBottom = shell(false); egg.add(eggTop, eggBottom);
+const spotMat = mat(0x8fa7c9);
+const spots = new THREE.Group(); eggTop.add(spots);
+[[0.55, 1.2], [0.9, 2.2], [0.8, 0.3], [1.05, 1.5], [0.7, 3.6], [1, 4.8], [0.6, 5.5]].forEach(([t, p]) => {
+  const q = eggPoint(t, p); const s = mesh(ball, spotMat, spots, q.toArray(), [0.008, 0.008, 0.002]); s.lookAt(q.clone().multiplyScalar(2));
+});
+const crackPts = [];
+for (let i = 0; i <= 144; i++) { const ph = Math.PI / 2 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) / 72 * Math.PI; crackPts.push({ ph, p: eggPoint(zig(ph), ph, 1.012) }); }
+const crackDots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.0022, 6, 5), new THREE.MeshBasicMaterial({ color: 0x5b3a22 }), crackPts.length);
+crackPts.forEach((c, i) => crackDots.setMatrixAt(i, new THREE.Matrix4().setPosition(c.p))); crackDots.frustumCulled = false; crackDots.count = 0; egg.add(crackDots);
+
+/* ---------- Owl ---------- */
+const owl = new THREE.Group(), body = new THREE.Group(), head = new THREE.Group(); root.add(owl); owl.add(body); body.add(head);
+const blue = mat(0x5f76a8), deep = mat(0x40527f), cream = mat(0xfff0d6), apricot = mat(0xf2a65a), black = mat(0x17151f, { roughness: 0.15 });
+const amber = mat(0xffc13b, { roughness: 0.3, emissive: 0xff9d00, emissiveIntensity: 0.25 }), white = new THREE.MeshBasicMaterial({ color: 0xffffff });
+mesh(ball, blue, body, [0, 0.055, 0], [0.047, 0.056, 0.043]);
+mesh(ball, cream, body, [0, 0.05, 0.012], [0.036, 0.045, 0.036]);
+for (let r = 0; r < 3; r++) for (let i = 0; i < 3 - (r === 2 ? 1 : 0); i++) {
+  const x = (i - (r === 2 ? 0.5 : 1)) * 0.016, y = 0.066 - r * 0.014;
+  mesh(ball, apricot, body, [x, y, 0.0485 - Math.abs(x) * 0.35 - r * 0.0012], [0.0042, 0.0048, 0.0018]);
+}
+const tail = mesh(ball, deep, body, [0, 0.022, -0.043], [0.022, 0.008, 0.032], [0.45, 0, 0]);
+const feet = [-1, 1].map(s => {
+  const f = new THREE.Group(); f.position.set(s * 0.018, 0.003, 0.02); body.add(f);
+  [-0.35, 0, 0.35].forEach(a => mesh(ball, apricot, f, [Math.sin(a) * 0.011, 0, Math.cos(a) * 0.011], [0.0035, 0.0035, 0.009], [0, a, 0])); return f;
+});
+head.position.set(0, 0.106, 0.002);
+mesh(ball, blue, head, [0, 0.018, 0], [0.05, 0.042, 0.044]);
+const lids = [], tufts = [];
+[-1, 1].forEach(s => {
+  mesh(ball, cream, head, [s * 0.019, 0.018, 0.027], [0.0245, 0.0265, 0.0185]);
+  mesh(ball, amber, head, [s * 0.02, 0.02, 0.0405], [0.0145, 0.0145, 0.0065]);
+  mesh(ball, black, head, [s * 0.0195, 0.02, 0.0445], [0.0098, 0.0098, 0.0037]);
+  mesh(ball, white, head, [s * 0.0195 + 0.0035, 0.0245, 0.0475], [0.0028, 0.0028, 0.0014]);
+  const lid = mesh(ball, blue, head, [s * 0.02, 0.02, 0.0415], [0.0158, 0.0158, 0.0085]); lid.visible = false; lids.push(lid);
+  const t = new THREE.Group(); t.position.set(s * 0.032, 0.046, 0.004); t.rotation.z = -s * 0.5; head.add(t);
+  mesh(cone, deep, t, [0, 0.01, 0], [0.011, 0.03, 0.008]); tufts.push(t);
+});
+const beak = mesh(cone, apricot, head, [0, 0.006, 0.049], [0.0062, 0.016, 0.0065], [Math.PI - 0.35, 0, 0]);
+const wings = [-1, 1].map(s => {
+  const w = new THREE.Group(); w.position.set(s * 0.042, 0.082, -0.003); body.add(w);
+  mesh(ball, deep, w, [s * 0.006, -0.03, 0], [0.0095, 0.038, 0.027]);
+  [0, 1, 2].forEach(i => mesh(ball, blue, w, [s * 0.009, -0.05 - i * 0.004, -0.014 + i * 0.012], [0.006, 0.018, 0.008]));
+  return w;
+});
+const O = { pos: V(), vel: V(), target: V(), look: V(0, 0.2, 1), size: 0, sizeTo: 0, grow: 0, growTo: 0, yaw: 0, flap: 0, blink: 2, hop: 0, chew: 0, flying: false };
+const headAt = () => O.pos.clone().add(V(0, 0.115 * O.size, 0));
+const mouthAt = () => beak.getWorldPosition(V()).sub(root.position).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
+
+/* ---------- Worms, stars, sparks, guide ring, button ---------- */
+const worms = [], wormSkin = mat(0xe88a8f, { roughness: 0.45, emissive: 0x8c3040, emissiveIntensity: 0.25 }), wormBand = mat(0xf7b9ae, { roughness: 0.45, emissive: 0x8c3040, emissiveIntensity: 0.25 });
+const wormHome = [V(-0.15, 0.03, 0.15), V(0.15, 0.03, 0.15), V(-0.15, 0.13, 0.12), V(0.15, 0.13, 0.12)];
+for (let i = 0; i < WORMS; i++) {
+  const g = new THREE.Group(); root.add(g);
+  const leaf = mesh(ball, mat(0x6fae5c), g, [0, -0.013, 0], [0.046, 0.002, 0.021]);
+  const parts = Array.from({ length: 13 }, (_, k) => { // a chain of overlapping balls, thinner at both ends, with a pale band
+    const r = 0.0095 * (k === 0 || k === 12 ? 0.7 : k === 1 || k === 11 ? 0.88 : 1);
+    return mesh(ball, k > 2 && k < 6 ? wormBand : wormSkin, g, [0, 0, 0], [r, r, r]);
+  });
+  worms.push({ g, leaf, parts, home: wormHome[i % 4], eaten: false, by: null });
+}
+function wiggle(b, i) { // livelier once it has been picked up
+  const t = clock * (b.by ? 9 : 3.5) + i * 2, bend = b.by ? 0.009 : 0.006; b.leaf.visible = !b.by;
+  b.parts.forEach((p, k) => p.position.set((k - 6) * 0.0056, Math.sin(k * 0.62 - t) * bend * 0.6, Math.cos(k * 0.55 - t) * bend));
+}
+const starShape = new THREE.Shape();
+for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 + Math.PI / 2, r = i % 2 ? 0.017 : 0.038; starShape[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+const starGeo = new THREE.ExtrudeGeometry(starShape, { depth: 0.008, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2 }); starGeo.center();
+const starMat = mat(0xffd95a, { emissive: 0xffb000, emissiveIntensity: 0.7, roughness: 0.3 });
+let stars = [];
+const N = 160, sparks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.005), new THREE.MeshBasicMaterial({ color: 0xffffff }), N);
+sparks.frustumCulled = false; root.add(sparks);
+const sp = Array.from({ length: N }, () => ({ p: V(), v: V(), life: 0 })); let spI = 0;
+const tmpO = new THREE.Object3D(), tmpC = new THREE.Color();
+for (let i = 0; i < N; i++) sparks.setColorAt(i, tmpC.set(0xffffff));
+function burst(p, n, colors, speed = 0.35) {
+  for (let i = 0; i < n; i++) {
+    const s = sp[spI]; s.p.copy(p); s.v.set(rand(-1, 1), rand(-0.3, 1.3), rand(-1, 1)).normalize().multiplyScalar(rand(0.3, 1) * speed); s.life = rand(0.6, 1.2);
+    sparks.setColorAt(spI, tmpC.set(pick(colors))); spI = (spI + 1) % N;
+  }
+  sparks.instanceColor.needsUpdate = true;
+}
+const GOLD = [0xffd95a, 0xfff2b8, 0xf2a65a], PINK = [0xe88a8f, 0xf7b9ae];
+const ring = mesh(new THREE.TorusGeometry(0.05, 0.003, 8, 40), new THREE.MeshBasicMaterial({ color: 0xffd95a, transparent: true, opacity: 0.8 }), root);
+const button = new THREE.Group(); root.add(button);
+mesh(ball, mat(0xf2a65a, { emissive: 0xd97a20, emissiveIntensity: 0.4, roughness: 0.35 }), button, [0, 0, 0], [0.032, 0.032, 0.032]);
+const btnPos = V(0.2, 0.03, 0.12);
+
+/* ---------- Caption panel ---------- */
+const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 380;
+const cx = cv.getContext('2d'), panelTex = new THREE.CanvasTexture(cv); panelTex.colorSpace = THREE.SRGBColorSpace; panelTex.anisotropy = 4;
+const panel = mesh(new THREE.PlaneGeometry(0.5, 0.5 * 380 / 1024), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }), root, [0, 0.37, -0.12]);
+let capKey = '';
+function caption(title, text, dots = -1) {
+  const key = title + text + dots; if (key === capKey) return; capKey = key;
+  cx.clearRect(0, 0, 1024, 380);
+  cx.fillStyle = 'rgba(24,28,50,0.93)'; cx.beginPath(); cx.roundRect(8, 8, 1008, 364, 48); cx.fill();
+  cx.textAlign = 'center'; cx.fillStyle = '#ffd37a'; cx.font = '700 74px system-ui, sans-serif'; cx.fillText(title, 512, 108, 940);
+  cx.fillStyle = '#ffffff'; cx.font = '500 48px system-ui, sans-serif';
+  const lines = ['']; text.split(' ').forEach(w => { const t = (lines.at(-1) + ' ' + w).trim(); if (cx.measureText(t).width > 900) lines.push(w); else lines[lines.length - 1] = t; });
+  lines.slice(0, 3).forEach((l, i) => cx.fillText(l, 512, 188 + i * 60));
+  if (dots >= 0) for (let i = 0; i < 4; i++) { cx.fillStyle = i < dots ? '#ffd37a' : i === dots ? '#ffffff' : '#59628a'; cx.beginPath(); cx.arc(512 + (i - 1.5) * 44, 340, i === dots ? 12 : 9, 0, 7); cx.fill(); }
+  panelTex.needsUpdate = true;
+  document.getElementById('live').textContent = title + '. ' + text;
+}
+
+/* ---------- Sound (all synthesized, no files) ---------- */
+let ac = null;
+const audioOn = () => { try { ac ??= new AudioContext(); ac.resume(); } catch { /* silent play is fine */ } };
+function tone(f0, f1, dur, vol = 0.12, type = 'sine', delay = 0) {
+  if (!ac) return; const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.04, dur / 3)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const PENTA = [523, 587, 659, 784, 880, 1047];
+const sfx = {
+  hoot: () => { const k = 1.7 - O.grow * 0.8; tone(400 * k, 440 * k, 0.16, 0.14); tone(430 * k, 330 * k, 0.4, 0.16, 'sine', 0.24); },
+  crack: () => { tone(1800, 300, 0.05, 0.08, 'square'); tone(1300, 200, 0.06, 0.06, 'square', 0.06); },
+  grab: () => tone(500, 760, 0.09, 0.08), munch: () => [0, 0.13, 0.26].forEach(d => tone(260, 140, 0.08, 0.1, 'triangle', d)),
+  chime: i => { const f = PENTA[i % 6]; tone(f, f, 0.7, 0.12); tone(f * 2, f * 2, 0.5, 0.04); },
+  win: () => PENTA.forEach((f, i) => tone(f, f, 0.6, 0.1, 'sine', i * 0.11)),
+};
+
+/* ---------- Input: hands, controllers and mouse/touch all become the same thing ---------- */
+const hands = [0, 1, 2].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === 2, src: null, held: new Set() }));
+// `flat` = a mouse or a finger on a phone screen: it aims a ray instead of reaching into the room.
+const press = (H, b) => { if (!H.held.has(b)) { H.held.add(b); H.down = true; } H.pinch = true; };
+const release = (H, b) => { H.held.delete(b); H.pinch = H.held.size > 0; };
+const releaseAll = H => { H.held.clear(); H.pinch = false; };
+const isController = h => h.src && !h.src.hand && !h.flat;
+let handheld = false; // true in AR on a phone or tablet
+const dots = hands.map(() => mesh(ball, new THREE.MeshBasicMaterial({ color: 0xffd95a, transparent: true, opacity: 0.75 }), root, [0, 0, 0], [0.006, 0.006, 0.006]));
+const ctl = [0, 1].map(i => {
+  const c = renderer.xr.getController(i), g = renderer.xr.getControllerGrip(i), h = renderer.xr.getHand(i); scene.add(c, g, h);
+  const H = hands[i];
+  c.addEventListener('connected', e => { H.src = e.data; H.flat = e.data.targetRayMode === 'screen'; if (H.flat) handheld = true; });
+  c.addEventListener('disconnected', () => { H.src = null; H.flat = false; releaseAll(H); });
+  // Beginners squeeze whichever button they find, so trigger and grip both count (A/B/X/Y are read in readInput).
+  c.addEventListener('selectstart', () => press(H, 'trigger')); c.addEventListener('selectend', () => release(H, 'trigger'));
+  c.addEventListener('squeezestart', () => press(H, 'grip')); c.addEventListener('squeezeend', () => release(H, 'grip'));
+  return { c, g, h };
+});
+const rayc = new THREE.Raycaster(), mouse = new THREE.Vector2();
+const el = renderer.domElement;
+const setMouse = e => { mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); hands[2].active = true; };
+el.addEventListener('pointermove', setMouse);
+el.addEventListener('pointerdown', e => { setMouse(e); audioOn(); el.setPointerCapture(e.pointerId); hands[2].pinch = hands[2].down = true; });
+const mouseUp = e => { hands[2].pinch = false; if (e.pointerType !== 'mouse') hands[2].active = false; };
+el.addEventListener('pointerup', mouseUp); el.addEventListener('pointercancel', mouseUp);
+
+const headPos = V(0, 0.3, 0.65), headW = V(), headDir = V();
+function readInput() {
+  root.updateMatrixWorld();
+  const xr = renderer.xr.isPresenting;
+  const cam = camera; // three copies the headset pose onto this camera
+  cam.getWorldPosition(headW); cam.getWorldDirection(headDir); headPos.copy(headW); root.worldToLocal(headPos);
+  ctl.forEach(({ c, g, h }, i) => {
+    const H = hands[i]; H.active = false; if (!xr || !H.src) return;
+    const a = h.joints?.['index-finger-tip'], b = h.joints?.['thumb-tip'];
+    if (H.flat) { // finger on a phone screen: use the point on its ray that passes closest to the nest
+      if (!c.visible) return; H.active = true; c.getWorldPosition(H.origin); root.worldToLocal(H.origin);
+      H.dir.set(0, 0, -1).applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion())).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
+      H.pos.copy(H.origin).addScaledVector(H.dir, Math.max(0.3, V(0, 0.08, 0.08).sub(H.origin).dot(H.dir))); return;
+    }
+    if (!H.src.hand) [4, 5].forEach(n => { if (H.src.gamepad?.buttons[n]?.pressed) press(H, n); else release(H, n); });
+    if (H.src.hand) { if (!a?.visible || !b?.visible) return; a.getWorldPosition(H.pos); H.pos.lerp(b.getWorldPosition(V()), 0.5); }
+    else { if (!g.visible) return; g.getWorldPosition(H.pos); }
+    H.active = true; root.worldToLocal(H.pos);
+    if (c.visible) { c.getWorldPosition(H.origin); H.dir.set(0, 0, -1).applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion())); }
+    root.worldToLocal(H.origin); H.dir.applyAxisAngle(V(0, 1, 0), -root.rotation.y);
+  });
+  const M = hands[2]; if (xr) M.active = false;
+  else if (M.active) {
+    rayc.setFromCamera(mouse, camera); M.origin.copy(rayc.ray.origin); root.worldToLocal(M.origin); M.dir.copy(rayc.ray.direction);
+    M.pos.copy(M.origin).addScaledVector(M.dir, (0.08 - M.origin.z) / M.dir.z);
+  }
+  hands.forEach((h, i) => { dots[i].visible = h.active && !h.flat; dots[i].position.copy(h.pos); });
+}
+const gap = (h, p) => h.flat ? new THREE.Ray(h.origin, h.dir).distanceToPoint(p) : h.pos.distanceTo(p);
+const live = () => hands.filter(h => h.active);
+
+/* ---------- Game flow ---------- */
+let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, name = '', fails = 0;
+const go = s => { state = s; T = 0; };
+function reset() {
+  go('ready'); warm = perch = fed = caught = both = 0;
+  egg.visible = true; egg.position.set(0, 0.045, 0); egg.scale.setScalar(1); eggTop.visible = true; eggTop.position.set(0, 0, 0); eggTop.rotation.set(0, 0, 0); eggBottom.scale.setScalar(1); crackDots.visible = true; crackDots.count = 0; shellMat.emissiveIntensity = 0;
+  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
+  worms.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
+  stars.forEach(s => root.remove(s.m)); stars = [];
+  name = pick(NAMES_A) + ' ' + pick(NAMES_B);
+}
+function placeRoot(ease = 1) { // put the nest within easy reach of this player, sitting or standing
+  if (!renderer.xr.isPresenting) { root.position.set(0, 1, 0); root.rotation.y = 0; setStump(1); return; }
+  const d = headDir.clone().setY(0); if (d.lengthSq() < 0.05) return; d.normalize();
+  // Phones see a narrow view, so the nest sits farther away and higher there. Otherwise shorter players get it closer.
+  const y = clamp(headW.y - (handheld ? 0.22 : 0.42), 0.45, 1.25);
+  const reach = handheld ? 0.8 : THREE.MathUtils.mapLinear(clamp(headW.y, 1.2, 1.55), 1.2, 1.55, REACH_NEAR, REACH_FAR);
+  root.position.lerp(headW.clone().addScaledVector(d, reach).setY(y), ease);
+  const yaw = Math.atan2(-d.x, -d.z); root.rotation.y += Math.atan2(Math.sin(yaw - root.rotation.y), Math.cos(yaw - root.rotation.y)) * ease;
+  setStump(y);
+}
+function setStump(h) { trunk.scale.y = Math.max(0.1, h - 0.058); trunk.position.y = -0.058 - trunk.scale.y / 2; }
+
+function update(dt) {
+  T += dt; clock += dt; ring.visible = false; button.visible = false; panel.visible = !(state === 'finale' && T > 1.8 && T < 6);
+  const hs = live(), clicked = hs.filter(h => h.down), pulse = 1 + Math.sin(clock * 4) * 0.12;
+  const guide = (p, r = 1) => { ring.visible = true; ring.position.copy(p); ring.scale.setScalar(r * pulse); ring.lookAt(headW); };
+  const touch = !renderer.xr.isPresenting || handheld, ctrl = hs.some(isController);
+  // Staff shortcut: raise both hands to eye level and pinch (or hold both triggers) for 3 seconds to restart.
+  // The raised hands matter: beginners often squeeze both hands without meaning anything by it.
+  const raised = h => h.active && !h.flat && h.held.has('trigger') && h.pos.y > headPos.y - 0.05;
+  both = raised(hands[0]) && raised(hands[1]) && state !== 'ready' ? both + dt : 0;
+  if (both > 3) { reset(); return; }
+
+  worms.forEach((b, i) => {
+    const on = state === 'feed' && !b.eaten; b.g.visible = on; if (!on) return; wiggle(b, i);
+    if (!b.by) b.g.position.lerp(b.home.clone().add(V(0, Math.sin(clock * 2 + i * 2) * 0.006, 0)), 1 - Math.exp(-6 * dt));
+  });
+
+  if (state === 'ready') {
+    placeRoot(T < 0.1 ? 1 : 1 - Math.exp(-3 * dt));
+    caption('Owl Hatchling', touch ? 'Tap or click anywhere to begin.' : ctrl ? 'Get comfortable, then squeeze the trigger to begin.' : 'Get comfortable, then touch your thumb and finger together to begin.');
+    if (T > 1 && clicked.length) { placeRoot(1); sfx.grab(); go('warm'); }
+  } else if (state === 'warm') {
+    const c = V(0, 0.05, 0), near = hs.some(h => gap(h, c) < (h.flat ? 0.08 : 0.17));
+    caption('Reach', near ? handheld ? 'It feels you! Keep holding.' : 'It feels you! Keep your hand there.' : handheld ? 'Something is inside. Press and hold on the egg to warm it.' : hands[2].active && hs.length === 1 ? 'Something is inside. Hold over the egg to warm it.' : 'Something is inside. Hold your hand close to the egg to warm it.', 0);
+    if (near) { const was = Math.floor(warm * 5); warm = Math.min(1, warm + dt / WARM_SECONDS); if (Math.floor(warm * 5) > was) sfx.crack(); }
+    else guide(c, 1.9);
+    shellMat.emissiveIntensity = warm * 0.45 + (near ? 0.08 + Math.sin(clock * 6) * 0.05 : 0);
+    crackDots.count = Math.floor(warm * crackPts.length);
+    egg.rotation.z = Math.sin(clock * 24) * 0.07 * warm * (Math.sin(clock * 2.3) > 0 ? 1 : 0.1);
+    if (warm >= 1) { go('hatch'); egg.rotation.z = 0; crackDots.visible = false; O.sizeTo = 0.8; O.target.set(0, 0, 0); burst(V(0, 0.09, 0), 45, GOLD); sfx.win(); setTimeout(sfx.hoot, 900); }
+  } else if (state === 'hatch') {
+    caption('Hello, little one!', 'You are the first thing this owl has ever seen.', 0);
+    eggTop.position.set(-T * 0.16, 0.05 + T * 0.35 - T * T * 0.5, -T * 0.12); eggTop.rotation.z = T * 3; if (T > 1.1) eggTop.visible = false;
+    if (T > 1) eggBottom.scale.setScalar(Math.max(0.001, 1 - (T - 1) * 1.6)); if (T > 1.7) egg.visible = false;
+    if (T > 3.8) go('feed');
+  } else if (state === 'feed') {
+    const holding = worms.some(b => b.by);
+    caption(touch ? 'Drag' : ctrl ? 'Grab' : 'Pinch', holding ? 'Bring the worm to the owl.' : touch ? 'Feeding time! Drag a worm to the owl.' : ctrl ? 'Feeding time! Reach for a worm, then squeeze and hold.' : 'Feeding time! Pinch a worm and hold on.', 1);
+    const mouth = mouthAt();
+    const aim = (h, p) => new THREE.Ray(h.origin, h.dir).distanceToPoint(p);
+    for (const h of hs) { // forgiving: a fresh squeeze grabs nearby or whatever is pointed at; an early squeeze grabs on touch
+      if (!h.pinch || worms.some(b => b.by === h)) continue;
+      const free = worms.filter(b => !b.eaten && !b.by), nearest = by => free.toSorted((a, b) => by(h, a.g.position) - by(h, b.g.position))[0];
+      let b = nearest(gap); if (b && gap(h, b.g.position) >= (h.flat ? 0.05 : h.down ? GRAB_FRESH : GRAB_HELD)) b = null;
+      if (!b && h.down && !h.flat) { b = nearest(aim); if (b && aim(h, b.g.position) >= GRAB_AIM) b = null; }
+      if (b) { b.by = h; sfx.grab(); }
+    }
+    for (const b of worms) if (b.by) {
+      if (!b.by.active || !b.by.pinch) { b.by = null; }
+      else b.g.position.lerp(b.by.pos, 1 - Math.exp(-25 * dt));
+      if (b.g.position.distanceTo(mouth) < FEED_RADIUS || (b.by?.flat && gap(b.by, mouth) < 0.045)) {
+        b.eaten = true; b.by = null; fed++; O.chew = 0.7; O.hop = 1; O.sizeTo = 0.8 + 0.35 * fed / WORMS; O.growTo = 0.5 * fed / WORMS; burst(mouth, 12, PINK, 0.2); sfx.munch();
+      }
+    }
+    if (!holding) { const b = worms.find(b => !b.eaten); if (b) guide(b.g.position, 0.6); } else guide(mouth, 0.8);
+    if (fed >= WORMS) { go('grow'); setTimeout(sfx.hoot, 500); }
+  } else if (state === 'grow') {
+    caption('Look at those wings!', 'Your owl is ready to try flying.', 2);
+    O.hop = Math.max(O.hop, 0.4); if (T > 2.8) go('perch');
+  } else if (state === 'perch') {
+    const h = hs.filter(h => h.pos.distanceTo(headPos) > 0.22).sort((a, b) => a.pos.distanceTo(O.pos) - b.pos.distanceTo(O.pos))[0];
+    const landed = h && O.pos.distanceTo(h.pos) < 0.1;
+    caption('Hold still', landed ? 'It trusts you! Keep steady.' : touch ? 'Press and hold in open space. The owl will come to you.' : 'Hold out one hand in front of you. The owl will come to you.', 2);
+    if (h) O.target.copy(h.pos).add(V(0, 0.022, 0)); else { O.target.set(0, 0, 0); guide(V(0.16, 0.08, 0.16), 1.1); }
+    if (landed) { if (perch === 0) sfx.hoot(); perch += dt; }
+    if (perch > PERCH_SECONDS) { O.sizeTo = 1.4; O.growTo = 1; burst(headAt(), 30, GOLD); sfx.win(); O.target.set(0, 0, 0); go('stars'); }
+  } else if (state === 'stars') {
+    caption('Point', `${touch ? 'Tap open space' : ctrl ? 'Point into the room and squeeze the trigger' : 'Point into the room and pinch'} to hang a star. ${STARS - caught} to go!`, 3);
+    if (T > 1) for (const h of clicked) if (stars.length < 3 && caught + stars.length < STARS) {
+      const p = h.flat ? h.pos.clone() : h.origin.clone().addScaledVector(h.dir, 1.15);
+      p.y = clamp(p.y, 0.3 - root.position.y, 2.2 - root.position.y); if (p.distanceTo(headPos) < 0.6 && !h.flat) continue;
+      const m = new THREE.Mesh(starGeo, starMat); m.position.copy(p); m.scale.setScalar(0.01); root.add(m); stars.push({ m, t: 0 }); sfx.grab();
+    }
+    for (const s of stars) { s.t += dt; s.m.scale.setScalar(Math.min(1, s.t * 4)); s.m.rotation.y = clock * 2; }
+    if (stars[0]) {
+      const p = stars[0].m.position; O.target.copy(p).add(V(0, -0.08, 0));
+      if (O.pos.distanceTo(O.target) < 0.07 && stars[0].t > 0.3) { burst(p, 22, GOLD); sfx.chime(caught); root.remove(stars.shift().m); caught++; }
+    } else O.target.set(0, 0, 0);
+    if (caught >= STARS) { go('finale'); sfx.win(); }
+  } else if (state === 'finale') {
+    if (T < 6) { // victory loop stays on the far side of the nest, never behind or into the player
+      caption('Well done!', 'Watch it fly!', 4);
+      const a = T * 2.1; O.target.set(Math.sin(a) * 0.45, 0.22 + Math.sin(T * 1.5) * 0.1, -0.5 + Math.cos(a) * 0.35);
+      // Little fireworks high above the owl. Keep them off its body: a trail from there looks like droppings.
+      if (Math.floor(T / 0.4) > Math.floor((T - dt) / 0.4)) burst(V(rand(-0.4, 0.4), rand(0.52, 0.68), rand(-0.75, -0.35)), 14, GOLD, 0.22);
+    } else {
+      O.target.set(0, 0, 0); if (T - dt < 6) setTimeout(sfx.hoot, 1200);
+      caption('Meet ' + name + '!', !touch ? 'You reached, pinched, held and pointed: you know VR now. Pinch the orange ball for the next player.' : 'You raised an owl! Tap the orange ball to play again.', 4);
+      button.visible = true; button.position.copy(btnPos); button.scale.setScalar(pulse); guide(btnPos, 0.9);
+      if (clicked.some(h => gap(h, btnPos) < (h.flat ? 0.05 : 0.12)) || T > 90) { sfx.grab(); reset(); }
+    }
+  }
+}
+
+function animateOwl(dt) {
+  owl.visible = O.size > 0.02;
+  const k = 1 - Math.exp(-4 * dt); O.size += (O.sizeTo - O.size) * k; O.grow += (O.growTo - O.grow) * k;
+  // Smooth flight: speed capped, slows near the target
+  const to = O.target.clone().sub(O.pos), dist = to.length();
+  const want = to.multiplyScalar(dist > 1e-4 ? Math.min(dist * 3.5, 0.95) / dist : 0);
+  O.vel.lerp(want, 1 - Math.exp(-7 * dt)); O.pos.addScaledVector(O.vel, dt);
+  // Comfort: never fly into the player's face
+  const away = headAt().sub(headPos), d = away.length(); if (renderer.xr.isPresenting && d < 0.3 && d > 0.001) O.pos.addScaledVector(away, (0.3 - d) / d * Math.min(1, dt * 10));
+  const speed = O.vel.length(); O.flying = O.flying ? speed > 0.06 : speed > 0.16;
+  owl.position.copy(O.pos); owl.scale.setScalar(Math.max(0.001, O.size));
+  O.hop = Math.max(0, O.hop - dt * 0.9); if (!O.flying) owl.position.y += Math.abs(Math.sin(clock * 9)) * 0.02 * O.hop;
+  const face = O.flying && speed > 0.2 ? O.vel : headPos.clone().sub(O.pos), yaw = Math.atan2(face.x, face.z);
+  O.yaw += Math.atan2(Math.sin(yaw - O.yaw), Math.cos(yaw - O.yaw)) * (1 - Math.exp(-6 * dt)); owl.rotation.y = O.yaw;
+  body.rotation.x += ((O.flying ? 0.5 : 0) - body.rotation.x) * k * 1.5;
+  const breathe = 1 + Math.sin(clock * 2.4) * 0.015; body.scale.set(breathe, 2 - breathe, breathe);
+  wings.forEach((w, i) => {
+    const s = i ? 1 : -1, a = O.flying ? 1.45 + Math.sin(clock * 21) * 0.8 : 0.1 + O.hop * (0.7 + Math.sin(clock * 24) * 0.5);
+    w.rotation.z += (s * a - w.rotation.z) * (1 - Math.exp(-22 * dt)); w.scale.set(1, 0.65 + O.grow * 0.6, 0.8 + O.grow * 0.35);
+  });
+  tufts.forEach(t => t.scale.setScalar(0.45 + O.grow * 0.75)); tail.scale.z = 0.02 + O.grow * 0.02;
+  feet.forEach(f => { f.rotation.x = O.flying ? 0.9 : 0; });
+  // Head follows a held worm, otherwise the player
+  const held = worms.find(b => b.by), aim = (held ? held.g.position : headPos).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
+  const hy = clamp(Math.atan2(aim.x, aim.z), -1.2, 1.2), hp = clamp(-Math.atan2(aim.y, Math.hypot(aim.x, aim.z)), -0.5, 0.4), hk = 1 - Math.exp(-7 * dt);
+  head.rotation.y += (hy - head.rotation.y) * hk; head.rotation.x += (hp - body.rotation.x * 0.7 - head.rotation.x) * hk;
+  head.rotation.z = Math.sin(clock * 0.8) > 0.75 && !held ? THREE.MathUtils.lerp(head.rotation.z, 0.35, hk) : head.rotation.z * (1 - hk);
+  O.chew = Math.max(0, O.chew - dt); beak.scale.y = 0.016 * (1 + (O.chew ? Math.sin(clock * 30) * 0.3 : 0));
+  O.blink -= dt; if (O.blink < -0.13) O.blink = rand(1.8, 4.5); lids.forEach(l => { l.visible = O.blink < 0; });
+}
+function animateSparks(dt) {
+  sp.forEach((s, i) => { s.life -= dt; s.v.y -= 0.35 * dt; s.p.addScaledVector(s.v, dt); tmpO.position.copy(s.p); tmpO.rotation.set(clock * 3 + i, clock * 2, 0); tmpO.scale.setScalar(Math.max(0, Math.min(1, s.life * 2))); tmpO.updateMatrix(); sparks.setMatrixAt(i, tmpO.matrix); });
+  sparks.instanceMatrix.needsUpdate = true;
+}
+
+/* ---------- Loop, resize, entering the headset ---------- */
+function fit() {
+  if (renderer.xr.isPresenting) return; const a = innerWidth / innerHeight; renderer.setSize(innerWidth, innerHeight); camera.aspect = a;
+  const need = Math.max(0.68, 0.62 / a), dist = need / 2 / Math.tan(Math.PI / 8);
+  camera.position.set(0, 1.19 + dist * 0.12, dist); camera.lookAt(0, 1.165, 0); camera.updateProjectionMatrix();
+}
+addEventListener('resize', fit); reset(); placeRoot(); fit();
+let last = 0;
+const step = dt => { readInput(); update(dt); animateOwl(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
+renderer.setAnimationLoop(t => {
+  const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t;
+  step(dt);
+  if (renderer.xr.isPresenting) panel.rotation.set(-0.08, 0, 0);
+  renderer.render(scene, camera);
+});
+const ui = document.getElementById('ui'), enter = document.getElementById('enter'), note = document.getElementById('note');
+let mode = null;
+async function check() {
+  try { if (await navigator.xr?.isSessionSupported('immersive-ar')) mode = 'immersive-ar'; else if (await navigator.xr?.isSessionSupported('immersive-vr')) mode = 'immersive-vr'; } catch { /* no headset */ }
+  if (mode) { enter.hidden = false; enter.textContent = mode === 'immersive-ar' ? 'Start in your room' : 'Start in headset'; note.textContent = 'Clear some space around you, then start.'; }
+  else if (document.featurePolicy?.allowsFeature?.('xr-spatial-tracking') === false) note.textContent = 'Preview mode. This website blocks headset mode, so the full game needs a different host.';
+  else note.textContent = 'Preview mode. Open this page in the Quest browser to play in your room.';
+}
+check();
+enter.onclick = async () => {
+  audioOn(); enter.disabled = true;
+  try {
+    const s = await navigator.xr.requestSession(mode, { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
+    handheld = s.interactionMode === 'screen-space';
+    if (mode === 'immersive-ar') scene.background = null;
+    s.addEventListener('end', () => { scene.background = BG; ui.hidden = false; enter.disabled = false; handheld = false; hands.forEach(releaseAll); reset(); setTimeout(() => { placeRoot(); fit(); }, 50); });
+    await renderer.xr.setSession(s); ui.hidden = true; reset();
+  } catch (e) { enter.disabled = false; note.textContent = 'The headset could not start: ' + e.message; }
+};
+window.__owl = { step, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, worms, btnPos, mouthAt, camera, V };
