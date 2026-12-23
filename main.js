@@ -261,6 +261,63 @@ const button = new THREE.Group(); root.add(button);
 mesh(ball, mat(0xf2a65a, { emissive: 0xd97a20, emissiveIntensity: 0.4, roughness: 0.35 }), button, [0, 0, 0], [0.032, 0.032, 0.032]);
 const btnPos = V(0.2, 0.03, 0.12);
 
+/* ---------- Dressing up: hats and a scarf on a little branch, for free play after the ending ---------- */
+// Each one is modeled where the owl wears it: hats around the top of the head (between the ear tufts), the scarf around the neck.
+const hats = [], coral = mat(0xe8604c), butter = mat(0xffd978), mint = mat(0x58c4ae), ink = mat(0x2b2a3a, { roughness: 0.6 }), cloth = mat(0xfff1da), leaf = mat(0x6fae5c), petal = mat(0xf59ab5);
+const bead = new THREE.SphereGeometry(1, 12, 9), HAT_SCALE = 1.4; // the grown owl's size, so nothing changes size when it is put on
+function addHat(title, slot, spot, turn, home, make) { // slot: 'head' or 'neck'; home: its place on the branch
+  const g = new THREE.Group(); make(g); fuse(g); g.visible = false; root.add(g);
+  hats.push({ g, title, slot, spot: V(...spot), turn: new THREE.Euler(...turn), home: V(...home), by: null, worn: false, away: true });
+}
+addHat('party hat', 'head', [0, 0.0585, 0.001], [-0.08, 0, 0.1], [-0.185, 0.0, 0.135], g => {
+  for (let i = 0; i < 5; i++) mesh(new THREE.CylinderGeometry(0.0172 * (1 - (i + 1) / 5.4), 0.0172 * (1 - i / 5.4), 0.0082, 24), i % 2 ? butter : mint, g, [0, 0.0041 + i * 0.0082, 0]);
+  mesh(bead, coral, g, [0, 0.043, 0], [0.0062, 0.0062, 0.0062]);
+  for (let i = 0; i < 14; i++) mesh(bead, coral, g, [Math.cos(i / 14 * 6.283) * 0.0172, 0.0005, Math.sin(i / 14 * 6.283) * 0.0172], [0.0034, 0.0028, 0.0034]);
+});
+addHat('top hat', 'head', [0, 0.0575, -0.001], [-0.1, 0, -0.12], [-0.262, 0.062, 0.085], g => {
+  mesh(new THREE.CylinderGeometry(0.0255, 0.0255, 0.0022, 32), ink, g, [0, 0.001, 0]); mesh(new THREE.TorusGeometry(0.0255, 0.0018, 8, 32), ink, g, [0, 0.0016, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  mesh(new THREE.CylinderGeometry(0.0185, 0.0158, 0.028, 28), ink, g, [0, 0.0155, 0]); mesh(new THREE.CylinderGeometry(0.0167, 0.0163, 0.0062, 28), coral, g, [0, 0.0055, 0]);
+});
+addHat('flower crown', 'head', [0, 0.05, -0.002], [-0.16, 0, 0], [-0.215, 0.138, 0.03], g => {
+  mesh(new THREE.TorusGeometry(1, 0.075, 8, 40), leaf, g, [0, 0, 0], [0.0375, 0.0335, 0.036], [Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 9; i++) { // five petals and a middle, facing outward
+    const a = (i + 0.5) / 9 * Math.PI * 2 + Math.PI / 2, f = new THREE.Group(), big = i % 2 ? 0.85 : 1.1; f.position.set(Math.cos(a) * 0.039, 0.002, Math.sin(a) * 0.035); f.rotation.set(-0.5, Math.PI / 2 - a, 0, 'YXZ'); f.updateMatrix();
+    const add = (m, p, r) => { const o = mesh(bead, m, g); o.scale.set(...r); o.position.set(...p); o.updateMatrix(); o.matrix.premultiply(f.matrix); o.matrix.decompose(o.position, o.quaternion, o.scale); };
+    for (let k = 0; k < 5; k++) add([cloth, petal, coral][i % 3], [Math.cos(k * 1.2566) * 0.0042 * big, Math.sin(k * 1.2566) * 0.0042 * big, 0], [0.0032 * big, 0.0032 * big, 0.0016]); add(butter, [0, 0, 0.0012], [0.0026 * big, 0.0026 * big, 0.0018]);
+  }
+});
+addHat('scarf', 'neck', [0, 0.0875, 0.001], [0.1, 0, 0], [-0.25, 0.212, -0.01], g => {
+  const at = a => V(Math.sin(a) * 0.0425, Math.sin(a * 2) * 0.0006, Math.cos(a) * 0.0395);
+  for (let i = 0; i < 18; i++) mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([0, 1, 2, 3].map(k => at((i - 0.03 + k * 0.353) / 18 * Math.PI * 2))), 4, i % 2 ? 0.0078 : 0.0079, 10), i % 2 ? cloth : coral, g, [0, 0, 0], [1, 0.95, 1]);
+  mesh(bead, coral, g, [0.016, -0.001, 0.0435], [0.0085, 0.0085, 0.0065]);
+  [[0.0115, 0.2], [0.0205, -0.12]].forEach(([x, lean], n) => { for (let i = 0; i < 5; i++) { // two striped ends
+    const d = 0.008 + i * 0.0072; mesh(bead, (i + n) % 2 ? coral : cloth, g, [x - Math.sin(lean) * d, -d, 0.0475 - i * i * 0.00022 + (i ? 0.0012 : 0)], [0.0072, 0.0052, 0.003], [0, 0.3 * (n ? 1 : 0.4), -lean]); } });
+});
+const branch = new THREE.Group(); branch.visible = false; root.add(branch); let branchSize = 0;
+{
+  const wood = mat(0x7a553f), path = [[-0.12, -0.12, 0.05], [-0.19, -0.055, 0.07], [-0.235, 0.04, 0.045], [-0.245, 0.13, 0.01], [-0.25, 0.212, -0.01]];
+  path.slice(1).forEach((p, i) => { limb(branch, path[i], p, 0.011 - i * 0.002, 0.009 - i * 0.002, wood); mesh(ball, wood, branch, p, [0.009 - i * 0.002, 0.009 - i * 0.002, 0.009 - i * 0.002]); });
+  limb(branch, path[1], [-0.185, 0.004, 0.135], 0.006, 0.0035, wood); limb(branch, path[2], [-0.262, 0.064, 0.085], 0.005, 0.0035, wood); limb(branch, path[2], [-0.215, 0.138, 0.03], 0.005, 0.003, wood);
+  [[-0.2, -0.005, 0.055, 0.6], [-0.257, 0.11, 0.02, -0.8], [-0.234, 0.172, 0.005, 0.5]].forEach(([x, y, z, r]) => mesh(ball, leaf, branch, [x, y, z], [0.013, 0.003, 0.007], [0.5, 0, r])); fuse(branch);
+}
+const wearer = hat => hat.slot === 'head' ? head : body;
+const place = (parent, p) => root.worldToLocal(parent.localToWorld(p.clone())); // a point on the owl, in game space
+function putOn(hat) {
+  hats.forEach(o => { if (o !== hat && o.worn && o.slot === hat.slot) takeOff(o); });
+  wearer(hat).add(hat.g); hat.g.position.copy(hat.spot); hat.g.rotation.copy(hat.turn); hat.g.scale.setScalar(1); hat.worn = true; hat.by = null;
+}
+function takeOff(hat) { if (hat.worn) { root.attach(hat.g); hat.worn = false; } }
+function animateHats(dt) {
+  const k = 1 - Math.exp(-6 * dt); branchSize += ((state === 'finale' && T > 6 ? 1 : 0) - branchSize) * (1 - Math.exp(-3 * dt)); // the branch grows out of the stump
+  branch.visible = branchSize > 0.02; branch.scale.setScalar(Math.max(0.001, branchSize)); branch.position.set(-0.12, -0.12, 0.05).multiplyScalar(1 - branchSize);
+  hats.forEach((x, i) => {
+    x.g.visible = branch.visible; if (x.worn) return;
+    x.g.scale.setScalar(THREE.MathUtils.lerp(x.g.scale.x, HAT_SCALE * Math.max(0.001, branchSize), k)); x.g.quaternion.slerp(upright, k);
+    if (!x.by) x.g.position.lerp(x.home.clone().add(V(0, Math.sin(clock * 1.8 + i * 1.7) * 0.004, 0)), k);
+  });
+}
+const upright = new THREE.Quaternion();
+
 /* ---------- Hide-and-seek trees ---------- */
 // The owl sits behind the low front leaves: up = its face peeks out, ducked = hidden.
 const leafA = mat(0x5f9e4f), leafB = mat(0x7dbb5c), bark = mat(0x7a553f);
@@ -346,7 +403,7 @@ const sfx = {
 
 /* ---------- Input: hands, controllers and mouse/touch all become the same thing ---------- */
 // Four slots for the headset's or phone's inputs (some headsets report extra ones for a pinch), then one for the mouse.
-const MOUSE = 4, hands = [0, 1, 2, 3, 4].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === MOUSE, src: null, held: new Set(), last: V(), still: 0, petting: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V() }));
+const MOUSE = 4, hands = [0, 1, 2, 3, 4].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === MOUSE, src: null, held: new Set(), last: V(), still: 0, petting: false, done: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V() }));
 // `flat` = a mouse or a finger on a phone screen: it aims a ray instead of reaching into the room.
 const press = (H, b) => { if (!H.held.has(b)) { H.held.add(b); H.down = true; } H.pinch = true; };
 const release = (H, b) => { H.held.delete(b); H.pinch = H.held.size > 0; };
@@ -421,7 +478,7 @@ const gap = (h, p) => h.flat ? new THREE.Ray(h.origin, h.dir).distanceToPoint(p)
 const live = () => hands.filter(h => h.active);
 
 /* ---------- Game flow ---------- */
-let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, buddy = null, sat = 0, satY = 0, armed = false, idle = 0, cooed = 0, name = '', fails = 0;
+let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, buddy = null, sat = 0, satY = 0, armed = false, idle = 0, wow = 0, tried = null, cooed = 0, name = '', fails = 0;
 const go = s => { state = s; T = 0; };
 const seek = { round: 0, phase: 'grow', t: 0, look: 0, held: 0, hoot: 0, trail: null };
 const seekTo = phase => { seek.phase = phase; seek.t = seek.look = seek.held = seek.hoot = 0; seek.trail = null; };
@@ -430,7 +487,7 @@ function reset() {
   endSeek(); trees.forEach(t => { t.size = 0; }); seek.round = 0; seekTo('grow'); panel.position.copy(panelHome);
   go('ready'); warm = perch = fed = caught = both = 0;
   egg.visible = true; egg.position.set(0, 0.045, 0); egg.scale.setScalar(1); eggTop.visible = true; eggTop.position.set(0, 0, 0); eggTop.rotation.set(0, 0, 0); eggBottom.scale.setScalar(1); crackDots.visible = true; crackDots.count = 0; shellMat.emissiveIntensity = 0;
-  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0 }); buddy = null; idle = 0; hands.forEach(h => { h.fresh = true; h.wait = 0; }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
+  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0 }); buddy = null; idle = 0; hands.forEach(h => { h.fresh = true; h.wait = 0; }); wow = 0; tried = null; branchSize = 0; hats.forEach(x => { takeOff(x); x.by = null; x.g.visible = false; x.g.position.copy(x.home); x.g.scale.setScalar(0.001); }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
   hoppers.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
   stars.forEach(s => root.remove(s.m)); stars = [];
   name = pick(NAMES_A) + ' ' + pick(NAMES_B); nextColor();
@@ -537,13 +594,16 @@ function update(dt) {
     } else {
       if (T - dt < 6) setTimeout(() => sfx.hoot(), 1200);
       const pal = freePlay(dt, hs), first = name.split(' ')[0];
-      if (pal === 'pet') caption(first + ' likes that!', 'Gently does it.', 5);
+      const carried = hats.find(x => x.by); if (carried) guide(wearAt(carried), 0.8);
+      if (pal === 'carry') caption('Dress up', carried?.slot === 'neck' ? 'Bring the scarf to ' + first + '\'s neck.' : 'Put the ' + (carried?.title ?? 'hat') + ' on ' + first + '\'s head.', 5);
+      else if (pal === 'wow') caption(first + ' loves it!', 'What a fancy owl. Try another one if you like.', 5);
+      else if (pal === 'pet') caption(first + ' likes that!', 'Gently does it.', 5);
       else if (pal === 'perch') caption(first + ' likes you!', touch ? 'Let go to send it back to the nest.'
         : hs.length < 2 ? (ctrl ? 'Squeeze the trigger' : 'Pinch') + ' to send it home. Then reach out and pet it.'
         : sat < 6 ? 'Try petting it with your other hand.' : (ctrl ? 'Squeeze the trigger' : 'Pinch') + ' or lower your hand to send it home.', 5);
       else if (T < 13) caption('Meet ' + name + '!', touch ? 'You raised an owl!' : 'You reached, held, pointed and looked around: you know VR now!', 5);
-      else caption('Stay and play', touch ? 'Stroke the owl, or press and hold in open space. Tap the orange ball to start over.' : 'Pet your owl or hold out a hand. Pinch the orange ball to start over.', 5);
-      button.visible = true; button.position.copy(btnPos); button.scale.setScalar(pulse); if (!O.petTo && !buddy && T > 13) guide(btnPos, 0.9);
+      else caption('Stay and play', touch ? 'Stroke the owl or drag a hat onto it. Tap the orange ball to start over.' : 'Pet your owl, hold out a hand, or pick up a hat. Pinch the orange ball to start over.', 5);
+      button.visible = true; button.position.copy(btnPos); button.scale.setScalar(pulse); if (!O.petTo && !buddy && !carried && !wow && T > 13) { if (tried || T > 45) guide(btnPos, 0.9); else guide(hats[0].g.position.clone().add(V(0, 0.025, 0)), 0.9); } // first the hats, then the way out
       if (clicked.some(h => gap(h, btnPos) < (h.flat ? 0.05 : 0.12)) || idle > 90) { sfx.grab(); reset(); }
     }
   }
@@ -597,19 +657,47 @@ function hideAndSeek(dt, hs, clicked, guide, touch) {
     }
   }
 }
-// After the game: the owl flies to a hand held out and still, and enjoys being stroked. Returns 'pet', 'perch' or null.
+// Picking up a hat and putting it on the owl. It goes on by itself when it gets close; letting go anywhere else sends it back to the branch.
+const carrying = h => hats.some(x => x.by === h);
+const wearAt = x => place(wearer(x), x.spot);
+function dressUp(dt, hs) {
+  wow = Math.max(0, wow - dt);
+  const owlAt = O.pos.clone().add(V(0, 0.09 * O.size, 0));
+  const hold = x => x.worn ? place(wearer(x), x.slot === 'neck' ? V(0.016, 0.084, 0.046) : x.spot.clone().add(V(0, 0.016, 0))) : x.g.position.clone().add(V(0, x.slot === 'neck' ? 0 : 0.02, 0)); // where to take hold: a worn scarf by its knot
+  for (const h of hs) {
+    if (!h.pinch || h.done || carrying(h) || (h === buddy && sat) || gap(h, btnPos) < (h.flat ? 0.05 : 0.12)) continue;
+    const reach = x => h.flat ? (x.worn ? 0.022 : 0.045) : x.worn ? (h.down ? x.slot === 'neck' ? 0.06 : 0.085 : 0) : h.down ? 0.11 : 0.06;
+    if (h.flat && !h.down) continue;
+    let x = hats.filter(x => !x.by && reach(x)).map(x => [gap(h, hold(x)) / reach(x), x]).sort((a, b) => a[0] - b[0])[0]; x = x && x[0] < 1 ? x[1] : null;
+    if (!x && h.down && !h.flat && gap(h, owlAt) > 0.22) { // or point at one
+      const aim = x => new THREE.Ray(h.origin, h.dir).distanceToPoint(hold(x)); x = hats.filter(x => !x.by && !x.worn).toSorted((a, b) => aim(a) - aim(b))[0]; if (x && aim(x) > 0.05) x = null;
+    }
+    if (x) { x.away = !x.worn; takeOff(x); x.by = h; h.petting = false; if (h === buddy) buddy = null; sfx.grab(); }
+  }
+  for (const x of hats) if (x.by) {
+    const h = x.by, spot = wearAt(x), far = h.flat ? gap(h, spot) : x.g.position.distanceTo(spot), let_go = !h.active || !h.pinch;
+    if (far > 0.13) x.away = true; // one just taken off has to leave the owl before it goes back on
+    if (!let_go) x.g.position.lerp(h.pos, 1 - Math.exp(-25 * dt));
+    if (let_go ? far < (h.flat ? 0.07 : 0.15) : x.away && far < (h.flat ? 0.05 : 0.085)) {
+      putOn(x); tried = x; wow = 3.5; h.wait = 3; h.fresh = false; h.done = h.pinch; O.hop = 1; burst(headAt().add(V(0, 0.09 * O.size, 0)), 22, GOLD, 0.25); sfx.chime(hats.indexOf(x)); setTimeout(() => sfx.coo(), 350);
+    } else if (let_go) x.by = null;
+  }
+  for (const h of hands) if (!h.pinch) h.done = false;
+  return hats.find(x => x.by) ?? null;
+}
+// After the game: the owl flies to a hand held out and still, enjoys being stroked, and can be dressed up. Returns 'carry', 'wow', 'pet', 'perch' or null.
 function freePlay(dt, hs) {
-  const middle = O.pos.clone().add(V(0, 0.09 * O.size, 0)), near = h => gap(h, middle), hadBuddy = buddy;
+  const middle = O.pos.clone().add(V(0, 0.09 * O.size, 0)), near = h => gap(h, middle), hadBuddy = buddy, carried = dressUp(dt, hs);
   // Petting: a hand that reaches the owl. On a screen, a press that starts on the owl.
   for (const h of hands) {
-    if (!h.active || h === buddy || (h.flat && !h.pinch)) h.petting = false;
+    if (!h.active || h === buddy || carrying(h) || (h.flat && !h.pinch)) h.petting = false;
     else if (h.flat) h.petting = h.petting || (h.down && near(h) < 0.1);
     else h.petting = near(h) < (h.petting ? 0.21 : 0.16) && !O.flying && h.wait < 2;
   }
   const petter = hs.find(h => h.petting);
   // Perching: a raised hand keeps the owl. To call it, the hand must also be held still, away from the nest (or it is probably reaching to pet).
   const offered = h => h.active && !h.petting && h.pos.distanceTo(headPos) > (h === buddy ? 0.14 : 0.22) && gap(h, btnPos) > 0.13 && (h.flat ? h.pinch : h.pos.y > headPos.y - 0.58);
-  const calls = h => offered(h) && (h.flat || (h.fresh && h.wait === 0 && h.still > 0.4 && h.park < 3 && h.pos.y > headPos.y - 0.5 && near(h) > 0.22));
+  const calls = h => offered(h) && !carrying(h) && !h.done && (h.flat || !hats.some(x => !x.worn && h.pos.distanceTo(x.g.position) < 0.13)) && (h.flat || (h.fresh && h.wait === 0 && h.still > 0.4 && h.park < 3 && h.pos.y > headPos.y - 0.5 && near(h) > 0.22));
   // Going home: lower the hand, or squeeze anything. A seated lap can be as high as a held-out hand, so lowering is measured from where the owl landed.
   if (buddy) {
     const b = buddy;
@@ -628,13 +716,13 @@ function freePlay(dt, hs) {
   if (!buddy && !petter) { buddy = hs.find(calls) ?? null; sat = 0; armed = false; }
   if (buddy) O.target.copy(buddy.pos).add(V(0, 0.022, 0)); else if (!petter || hadBuddy) O.target.set(0, 0, 0);
   const landed = buddy && O.pos.distanceTo(buddy.pos) < 0.1;
-  O.petTo = petter ? 1 : 0; idle = petter || buddy ? 0 : idle + dt;
+  O.petTo = petter ? 1 : 0; idle = petter || buddy || carried || wow ? 0 : idle + dt;
   if (petter) {
     const to = petter.flat ? petter.origin.clone().addScaledVector(petter.dir, middle.clone().sub(petter.origin).dot(petter.dir)) : petter.pos;
     O.lean = to.clone().sub(middle).applyAxisAngle(V(0, 1, 0), -O.yaw).x >= 0 ? -1 : 1; // tip the head toward the hand
     cooed -= dt; if (cooed <= 0) { cooed = 1.7; sfx.coo(); burst(headAt().add(V(0, 0.07 * O.size, 0)), 5, PINK, 0.14); }
   } else cooed = Math.min(cooed, 0.15);
-  return petter ? 'pet' : landed ? 'perch' : null;
+  return carried ? 'carry' : wow ? 'wow' : petter ? 'pet' : landed ? 'perch' : null;
 }
 // The free hand closest to the owl. raised = ignore hands resting in a lap or at someone's side.
 function nearestHand(hs, raised = false) {
@@ -668,7 +756,7 @@ function animateOwl(dt) {
   tufts.forEach(t => t.scale.setScalar(0.45 + O.grow * 0.55)); tail.scale.setScalar(0.7 + O.grow * 0.3);
   feet.forEach(f => { f.rotation.x = O.flying ? 0.9 : 0; });
   // Head follows a held grasshopper, otherwise the player
-  const held = hoppers.find(b => b.by), aim = (held ? held.g.position : headPos).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
+  const held = hoppers.find(b => b.by) ?? hats.find(x => x.by), aim = (held ? held.g.position : headPos).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
   const hy = clamp(Math.atan2(aim.x, aim.z), -1.2, 1.2), hp = clamp(-Math.atan2(aim.y, Math.hypot(aim.x, aim.z)), -0.5, 0.4), hk = 1 - Math.exp(-7 * dt);
   head.rotation.y += (hy - head.rotation.y) * hk; head.rotation.x += (hp - body.rotation.x * 0.7 - head.rotation.x) * hk;
   head.rotation.z = Math.sin(clock * 0.8) > 0.75 && !held ? THREE.MathUtils.lerp(head.rotation.z, 0.35, hk) : head.rotation.z * (1 - hk);
@@ -689,7 +777,7 @@ function fit() {
 }
 addEventListener('resize', fit); reset(); placeRoot(); fit();
 let last = 0;
-const step = dt => { readInput(dt); update(dt); animateOwl(dt); animateTrees(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
+const step = dt => { readInput(dt); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
 renderer.setAnimationLoop(t => {
   const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t;
   step(dt);
@@ -721,4 +809,4 @@ enter.onclick = async () => {
     ? 'The game needs permission to use your room and your hands. Press start again and choose Allow. If nothing asks you, allow it in the browser\'s settings for this site.'
     : 'Could not start: ' + e.message; }
 };
-window.__owl = { step, owl, dressOwl, OWL_COLORS, get worn() { return worn; }, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
+window.__owl = { step, hats, putOn, takeOff, branch, owl, dressOwl, OWL_COLORS, get worn() { return worn; }, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };

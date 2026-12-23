@@ -13,12 +13,16 @@ Design rules: no accounts or saved data, playable one-handed and seated, hands a
 controllers both supported, one new action taught per step, no artificial movement.
 
 Order of play: warm the egg, feed the owl, let it perch on your hand, hang stars, hide-and-seek,
-victory flight, then free play (the owl can be petted and lands on a held-out hand). The hide-and-seek settings are at the top of `main.js`.
+victory flight, then free play (the owl can be petted, dressed up, and lands on a held-out hand). The hide-and-seek settings are at the top of `main.js`.
 
 Staff shortcut: raise both hands to eye level and pinch (or hold both triggers) for 3 seconds
 to restart.
 
 In free play, squeezing any button, pinching for a moment, or lowering the hand sends the owl back to the nest.
+
+Dressing up: after the ending a branch grows beside the nest with a party hat, a top hat, a flower crown
+and a scarf. Pick one up and bring it to the owl. It wears one hat at a time, plus the scarf. Lift one off to
+take it away. Everything goes back when the game restarts.
 
 Owl colors: each new egg gets the next color in a shuffled order, and the egg's spots hint at it. The
 list is `OWL_COLORS` at the top of `main.js`.
@@ -30,5 +34,5 @@ aiming and pinching. AR on Android phones works in Chrome but is not a priority.
 Status (2026-12-23):
 - Tested on a Quest 3 by an adult and a 7-year-old: the whole game with the earlier owl.
 - Tried on an Android phone in Chrome: works.
-- Only tested in a headset simulator: the new owl and its colors, sending the owl home from a hand,
+- Only tested in a headset simulator: the new owl and its colors, the hats and scarf, sending the owl home from a hand,
   petting with one controller, and the Galaxy XR input handling. It has not been tried on a Galaxy XR.
