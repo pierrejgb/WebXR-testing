@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /* ---------- Settings that are safe to tweak ---------- */
 const HOPPERS = 3, STARS = 5, WARM_SECONDS = 5, PERCH_SECONDS = 4;
+const HIDES = 3, FOUND_PERCH_SECONDS = 2.5, HINT_SECONDS = 6; // hide-and-seek: rounds, time on the hand after each find, wait before sparkles show the way
 const REACH_NEAR = 0.44, REACH_FAR = 0.55; // meters from the player to the nest: short or seated players, tall standing players
 const GRAB_FRESH = 0.16, GRAB_HELD = 0.08, GRAB_AIM = 0.07, FEED_RADIUS = 0.08; // how forgiving grasshopper grabbing and feeding are
 const NAMES_A = ['Biscuit', 'Pickle', 'Waffle', 'Juniper', 'Pebble', 'Mango', 'Clover', 'Noodle', 'Maple', 'Ziggy'];
@@ -98,13 +99,14 @@ const feet = [-1, 1].map(s => {
 });
 head.position.set(0, 0.106, 0.002);
 mesh(ball, blue, head, [0, 0.018, 0], [0.05, 0.042, 0.044]);
-const lids = [], tufts = [];
+const lids = [], smiles = [], tufts = [];
 [-1, 1].forEach(s => {
   mesh(ball, cream, head, [s * 0.019, 0.018, 0.027], [0.0245, 0.0265, 0.0185]);
   mesh(ball, amber, head, [s * 0.02, 0.02, 0.0405], [0.0145, 0.0145, 0.0065]);
   mesh(ball, black, head, [s * 0.0195, 0.02, 0.0445], [0.0098, 0.0098, 0.0037]);
   mesh(ball, white, head, [s * 0.0195 + 0.0035, 0.0245, 0.0475], [0.0028, 0.0028, 0.0014]);
   const lid = mesh(ball, blue, head, [s * 0.02, 0.02, 0.0415], [0.0158, 0.0158, 0.0085]); lid.visible = false; lids.push(lid);
+  const smile = mesh(new THREE.TorusGeometry(0.0085, 0.0012, 6, 18, Math.PI), black, head, [s * 0.02, 0.0165, 0.0492]); smile.visible = false; smiles.push(smile);
   const t = new THREE.Group(); t.position.set(s * 0.032, 0.046, 0.004); t.rotation.z = -s * 0.5; head.add(t);
   mesh(cone, deep, t, [0, 0.01, 0], [0.011, 0.03, 0.008]); tufts.push(t);
 });
@@ -115,7 +117,7 @@ const wings = [-1, 1].map(s => {
   [0, 1, 2].forEach(i => mesh(ball, blue, w, [s * 0.009, -0.05 - i * 0.004, -0.014 + i * 0.012], [0.006, 0.018, 0.008]));
   return w;
 });
-const O = { pos: V(), vel: V(), target: V(), look: V(0, 0.2, 1), size: 0, sizeTo: 0, grow: 0, growTo: 0, yaw: 0, flap: 0, blink: 2, hop: 0, chew: 0, flying: false };
+const O = { pos: V(), vel: V(), target: V(), look: V(0, 0.2, 1), size: 0, sizeTo: 0, grow: 0, growTo: 0, yaw: 0, flap: 0, blink: 2, hop: 0, chew: 0, flying: false, pet: 0, petTo: 0, lean: 1 };
 const headAt = () => O.pos.clone().add(V(0, 0.115 * O.size, 0));
 const mouthAt = () => beak.getWorldPosition(V()).sub(root.position).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
 
@@ -174,15 +176,49 @@ function burst(p, n, colors, speed = 0.35) {
   }
   sparks.instanceColor.needsUpdate = true;
 }
-const GOLD = [0xffd95a, 0xfff2b8, 0xf2a65a], GREEN = [0xa9cf3f, 0xdff08a];
+const GOLD = [0xffd95a, 0xfff2b8, 0xf2a65a], GREEN = [0xa9cf3f, 0xdff08a], PINK = [0xff9db5, 0xffd0dc];
 const ring = mesh(new THREE.TorusGeometry(0.05, 0.003, 8, 40), new THREE.MeshBasicMaterial({ color: 0xffd95a, transparent: true, opacity: 0.8 }), root);
 const button = new THREE.Group(); root.add(button);
 mesh(ball, mat(0xf2a65a, { emissive: 0xd97a20, emissiveIntensity: 0.4, roughness: 0.35 }), button, [0, 0, 0], [0.032, 0.032, 0.032]);
 const btnPos = V(0.2, 0.03, 0.12);
 
+/* ---------- Hide-and-seek trees ---------- */
+// The owl sits behind the low front leaves: up = its face peeks out, ducked = hidden.
+const leafA = mat(0x5f9e4f), leafB = mat(0x7dbb5c), bark = mat(0x7a553f);
+const trees = [0, 1, 2].map(() => {
+  const g = new THREE.Group(), crown = new THREE.Group(); g.add(crown); g.visible = false; root.add(g);
+  [[-0.17, 0.08, 0, 0.12], [0.17, 0.08, 0, 0.12], [0, 0.14, -0.16, 0.15], [-0.11, 0.25, -0.08, 0.11], [0.11, 0.25, -0.08, 0.11], [0, 0.32, -0.1, 0.11], [0, -0.08, -0.02, 0.15]]
+    .forEach(([x, y, z, r]) => mesh(ball, leafA, crown, [x, y, z], [r, r, r]));
+  [[-0.09, -0.01, 0.13, 0.095], [0.09, -0.01, 0.13, 0.095], [0, -0.03, 0.15, 0.1], [-0.17, -0.05, 0.07, 0.09], [0.17, -0.05, 0.07, 0.09]]
+    .forEach(([x, y, z, r]) => mesh(ball, leafB, crown, [x, y, z], [r, r, r]));
+  fuse(crown);
+  const stem = mesh(new THREE.CylinderGeometry(0.03, 0.045, 1, 12), bark, g);
+  return { g, crown, stem, at: V(), dir: V(), size: 0, sizeTo: 0, shake: 0 };
+});
+function plantTrees() {
+  const xr = renderer.xr.isPresenting, side = pick([-1, 1]), k = xr ? 1 : 0.6;
+  // [angle from straight ahead, height from the eyes]: a short turn, a big turn the other way, then up. All reachable from a chair.
+  const spots = xr ? [[0.95 * side, -0.25], [-1.35 * side, -0.2], [0.3 * side, 0.38]] : [[-0.22, 0.1, -0.12], [0.22, 0.1, -0.12], [0, 0.13, -0.32]];
+  trees.forEach((t, i) => {
+    const [a, y, z] = spots[i];
+    if (xr) { t.dir.set(Math.sin(a), 0, -Math.cos(a)); t.at.copy(headPos).addScaledVector(t.dir, 1.3); t.at.y = Math.min(headPos.y + y, 2.1 - root.position.y); }
+    else { t.dir.set(0, 0, -1); t.at.set(a, y, z); }
+    t.g.position.copy(t.at); t.g.rotation.y = xr ? Math.atan2(-t.dir.x, -t.dir.z) : 0; t.k = k; t.size = 0; t.sizeTo = 1; t.shake = 0;
+    const tall = Math.max(0.05, (t.at.y + root.position.y) / k - 0.12); t.stem.scale.y = tall; t.stem.position.y = -0.12 - tall / 2;
+  });
+}
+function animateTrees(dt) {
+  trees.forEach((t, i) => {
+    t.size += (t.sizeTo - t.size) * (1 - Math.exp(-4 * dt)); t.g.visible = t.size > 0.02; t.g.scale.setScalar(t.k * t.size || 0.001);
+    t.shake = Math.max(0, t.shake - dt * 1.6); t.crown.rotation.z = Math.sin(clock * 1.1 + i * 2) * 0.012 + Math.sin(clock * 26) * 0.06 * t.shake;
+  });
+}
+const rustle = t => { if (t.shake < 0.2) { t.shake = 1; sfx.rustle(t.at); } };
+
 /* ---------- Caption panel ---------- */
 const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 380;
 const cx = cv.getContext('2d'), panelTex = new THREE.CanvasTexture(cv); panelTex.colorSpace = THREE.SRGBColorSpace; panelTex.anisotropy = 4;
+const panelHome = V(0, 0.37, -0.12), panelAt = panelHome.clone(); // where the panel should be; it follows the action during hide-and-seek
 const panel = mesh(new THREE.PlaneGeometry(0.5, 0.5 * 380 / 1024), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }), root, [0, 0.37, -0.12]);
 let capKey = '';
 function caption(title, text, dots = -1) {
@@ -193,7 +229,7 @@ function caption(title, text, dots = -1) {
   cx.fillStyle = '#ffffff'; cx.font = '500 48px system-ui, sans-serif';
   const lines = ['']; text.split(' ').forEach(w => { const t = (lines.at(-1) + ' ' + w).trim(); if (cx.measureText(t).width > 900) lines.push(w); else lines[lines.length - 1] = t; });
   lines.slice(0, 3).forEach((l, i) => cx.fillText(l, 512, 188 + i * 60));
-  if (dots >= 0) for (let i = 0; i < 4; i++) { cx.fillStyle = i < dots ? '#ffd37a' : i === dots ? '#ffffff' : '#59628a'; cx.beginPath(); cx.arc(512 + (i - 1.5) * 44, 340, i === dots ? 12 : 9, 0, 7); cx.fill(); }
+  if (dots >= 0) for (let i = 0; i < 5; i++) { cx.fillStyle = i < dots ? '#ffd37a' : i === dots ? '#ffffff' : '#59628a'; cx.beginPath(); cx.arc(512 + (i - 2) * 44, 340, i === dots ? 12 : 9, 0, 7); cx.fill(); }
   panelTex.needsUpdate = true;
   document.getElementById('live').textContent = title + '. ' + text;
 }
@@ -201,15 +237,28 @@ function caption(title, text, dots = -1) {
 /* ---------- Sound (all synthesized, no files) ---------- */
 let ac = null;
 const audioOn = () => { try { ac ??= new AudioContext(); ac.resume(); } catch { /* silent play is fine */ } };
-function tone(f0, f1, dur, vol = 0.12, type = 'sine', delay = 0) {
+// Sound coming from a place in the room, so players can turn toward it. In the flat preview it is ordinary sound.
+function placed(p) {
+  if (!ac || !renderer.xr.isPresenting) return ac?.destination;
+  const v = camera.worldToLocal(root.localToWorld(p.clone())), n = new PannerNode(ac, { panningModel: 'HRTF', positionX: v.x, positionY: v.y, positionZ: v.z, refDistance: 1, rolloffFactor: 0.4 });
+  n.connect(ac.destination); return n;
+}
+function noise(dur, vol, out) {
+  if (!ac) return; const b = ac.createBuffer(1, ac.sampleRate * dur, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = rand(-1, 1) * vol * Math.sin(Math.PI * i / d.length) * (0.5 + 0.5 * Math.sin(i / ac.sampleRate * 70));
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800; s.buffer = b; s.connect(f).connect(out); s.start();
+}
+function tone(f0, f1, dur, vol = 0.12, type = 'sine', delay = 0, out = ac?.destination) {
   if (!ac) return; const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
   o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.04, dur / 3)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+  o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.02);
 }
 const PENTA = [523, 587, 659, 784, 880, 1047];
 const sfx = {
-  hoot: () => { const k = 1.7 - O.grow * 0.8; tone(400 * k, 440 * k, 0.16, 0.14); tone(430 * k, 330 * k, 0.4, 0.16, 'sine', 0.24); },
+  hoot: (vol = 1) => { const k = 1.7 - O.grow * 0.8, out = placed(headAt()); tone(400 * k, 440 * k, 0.16, 0.14 * vol, 'sine', 0, out); tone(430 * k, 330 * k, 0.4, 0.16 * vol, 'sine', 0.24, out); },
+  coo: () => { const out = placed(headAt()); [0, 0.13, 0.26, 0.39].forEach((d, i) => tone(350 + i * 14, 320 + i * 14, 0.15, 0.07, 'sine', d, out)); },
+  rustle: p => noise(0.45, 0.12, placed(p)),
   crack: () => { tone(1800, 300, 0.05, 0.08, 'square'); tone(1300, 200, 0.06, 0.06, 'square', 0.06); },
   grab: () => tone(500, 760, 0.09, 0.08), munch: () => [0, 0.13, 0.26].forEach(d => tone(260, 140, 0.08, 0.1, 'triangle', d)),
   chime: i => { const f = PENTA[i % 6]; tone(f, f, 0.7, 0.12); tone(f * 2, f * 2, 0.5, 0.04); },
@@ -217,7 +266,7 @@ const sfx = {
 };
 
 /* ---------- Input: hands, controllers and mouse/touch all become the same thing ---------- */
-const hands = [0, 1, 2].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === 2, src: null, held: new Set() }));
+const hands = [0, 1, 2].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === 2, src: null, held: new Set(), last: V(), still: 0, petting: false }));
 // `flat` = a mouse or a finger on a phone screen: it aims a ray instead of reaching into the room.
 const press = (H, b) => { if (!H.held.has(b)) { H.held.add(b); H.down = true; } H.pinch = true; };
 const release = (H, b) => { H.held.delete(b); H.pinch = H.held.size > 0; };
@@ -243,12 +292,12 @@ el.addEventListener('pointerdown', e => { setMouse(e); audioOn(); el.setPointerC
 const mouseUp = e => { hands[2].pinch = false; if (e.pointerType !== 'mouse') hands[2].active = false; };
 el.addEventListener('pointerup', mouseUp); el.addEventListener('pointercancel', mouseUp);
 
-const headPos = V(0, 0.3, 0.65), headW = V(), headDir = V();
-function readInput() {
+const headPos = V(0, 0.3, 0.65), headW = V(), headDir = V(), gaze = V(0, 0, -1); // gaze = where the player looks, in game space
+function readInput(dt) {
   root.updateMatrixWorld();
   const xr = renderer.xr.isPresenting;
   const cam = camera; // three copies the headset pose onto this camera
-  cam.getWorldPosition(headW); cam.getWorldDirection(headDir); headPos.copy(headW); root.worldToLocal(headPos);
+  cam.getWorldPosition(headW); cam.getWorldDirection(headDir); headPos.copy(headW); root.worldToLocal(headPos); gaze.copy(headDir).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
   ctl.forEach(({ c, g, h }, i) => {
     const H = hands[i]; H.active = false; if (!xr || !H.src) return;
     const a = h.joints?.['index-finger-tip'], b = h.joints?.['thumb-tip'];
@@ -269,18 +318,23 @@ function readInput() {
     rayc.setFromCamera(mouse, camera); M.origin.copy(rayc.ray.origin); root.worldToLocal(M.origin); M.dir.copy(rayc.ray.direction);
     M.pos.copy(M.origin).addScaledVector(M.dir, (0.08 - M.origin.z) / M.dir.z);
   }
+  hands.forEach(h => { h.still = h.active && h.pos.distanceTo(h.last) < 0.25 * dt ? h.still + dt : 0; h.last.copy(h.pos); }); // seconds held (nearly) still
   hands.forEach((h, i) => { dots[i].visible = h.active && !h.flat; dots[i].position.copy(h.pos); });
 }
 const gap = (h, p) => h.flat ? new THREE.Ray(h.origin, h.dir).distanceToPoint(p) : h.pos.distanceTo(p);
 const live = () => hands.filter(h => h.active);
 
 /* ---------- Game flow ---------- */
-let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, name = '', fails = 0;
+let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, buddy = null, idle = 0, cooed = 0, name = '', fails = 0;
 const go = s => { state = s; T = 0; };
+const seek = { round: 0, phase: 'grow', t: 0, look: 0, held: 0, hoot: 0, trail: null };
+const seekTo = phase => { seek.phase = phase; seek.t = seek.look = seek.held = seek.hoot = 0; seek.trail = null; };
+const endSeek = () => { trees.forEach(t => { t.sizeTo = 0; }); O.sizeTo = 1.4; panelAt.copy(panelHome); };
 function reset() {
+  endSeek(); trees.forEach(t => { t.size = 0; }); seek.round = 0; seekTo('grow'); panel.position.copy(panelHome);
   go('ready'); warm = perch = fed = caught = both = 0;
   egg.visible = true; egg.position.set(0, 0.045, 0); egg.scale.setScalar(1); eggTop.visible = true; eggTop.position.set(0, 0, 0); eggTop.rotation.set(0, 0, 0); eggBottom.scale.setScalar(1); crackDots.visible = true; crackDots.count = 0; shellMat.emissiveIntensity = 0;
-  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
+  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0 }); buddy = null; idle = 0; O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
   hoppers.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
   stars.forEach(s => root.remove(s.m)); stars = [];
   name = pick(NAMES_A) + ' ' + pick(NAMES_B);
@@ -325,7 +379,7 @@ function update(dt) {
     shellMat.emissiveIntensity = warm * 0.45 + (near ? 0.08 + Math.sin(clock * 6) * 0.05 : 0);
     crackDots.count = Math.floor(warm * crackPts.length);
     egg.rotation.z = Math.sin(clock * 24) * 0.07 * warm * (Math.sin(clock * 2.3) > 0 ? 1 : 0.1);
-    if (warm >= 1) { go('hatch'); egg.rotation.z = 0; crackDots.visible = false; O.sizeTo = 0.8; O.target.set(0, 0, 0); burst(V(0, 0.09, 0), 45, GOLD); sfx.win(); setTimeout(sfx.hoot, 900); }
+    if (warm >= 1) { go('hatch'); egg.rotation.z = 0; crackDots.visible = false; O.sizeTo = 0.8; O.target.set(0, 0, 0); burst(V(0, 0.09, 0), 45, GOLD); sfx.win(); setTimeout(() => sfx.hoot(), 900); }
   } else if (state === 'hatch') {
     caption('Hello, little one!', 'You are the first thing this owl has ever seen.', 0);
     eggTop.position.set(-T * 0.16, 0.05 + T * 0.35 - T * T * 0.5, -T * 0.12); eggTop.rotation.z = T * 3; if (T > 1.1) eggTop.visible = false;
@@ -351,12 +405,12 @@ function update(dt) {
       }
     }
     if (!holding) { const b = hoppers.find(b => !b.eaten); if (b) guide(b.g.position, 1); } else guide(mouth, 0.8);
-    if (fed >= HOPPERS) { go('grow'); setTimeout(sfx.hoot, 500); }
+    if (fed >= HOPPERS) { go('grow'); setTimeout(() => sfx.hoot(), 500); }
   } else if (state === 'grow') {
     caption('Look at those wings!', 'Your owl is ready to try flying.', 2);
     O.hop = Math.max(O.hop, 0.4); if (T > 2.8) go('perch');
   } else if (state === 'perch') {
-    const h = hs.filter(h => h.pos.distanceTo(headPos) > 0.22).sort((a, b) => a.pos.distanceTo(O.pos) - b.pos.distanceTo(O.pos))[0];
+    const h = nearestHand(hs);
     const landed = h && O.pos.distanceTo(h.pos) < 0.1;
     caption('Hold still', landed ? 'It trusts you! Keep steady.' : touch ? 'Press and hold in open space. The owl will come to you.' : 'Hold out one hand in front of you. The owl will come to you.', 2);
     if (h) O.target.copy(h.pos).add(V(0, 0.022, 0)); else { O.target.set(0, 0, 0); guide(V(0.16, 0.08, 0.16), 1.1); }
@@ -374,20 +428,103 @@ function update(dt) {
       const p = stars[0].m.position; O.target.copy(p).add(V(0, -0.08, 0));
       if (O.pos.distanceTo(O.target) < 0.07 && stars[0].t > 0.3) { burst(p, 22, GOLD); sfx.chime(caught); root.remove(stars.shift().m); caught++; }
     } else O.target.set(0, 0, 0);
-    if (caught >= STARS) { go('finale'); sfx.win(); }
+    if (caught >= STARS) { go('hide'); seek.round = 0; seekTo('grow'); plantTrees(); O.sizeTo = 1.4 * trees[0].k; }
+  } else if (state === 'hide') {
+    hideAndSeek(dt, hs, clicked, guide, touch);
   } else if (state === 'finale') {
     if (T < 6) { // victory loop stays on the far side of the nest, never behind or into the player
-      caption('Well done!', 'Watch it fly!', 4);
+      caption('Well done!', 'Watch it fly!', 5);
       const a = T * 2.1; O.target.set(Math.sin(a) * 0.45, 0.22 + Math.sin(T * 1.5) * 0.1, -0.5 + Math.cos(a) * 0.35);
       // Fireworks on the opposite side from the owl. Keep them off its body: a trail from there looks like droppings.
       if (Math.floor(T / 0.35) > Math.floor((T - dt) / 0.35)) burst(V((O.pos.x > 0 ? -1 : 1) * rand(0.15, 0.4), rand(0.36, 0.52), rand(-0.6, -0.3)), 26, GOLD, 0.35);
     } else {
-      O.target.set(0, 0, 0); if (T - dt < 6) setTimeout(sfx.hoot, 1200);
-      caption('Meet ' + name + '!', !touch ? 'You reached, pinched, held and pointed: you know VR now. Pinch the orange ball for the next player.' : 'You raised an owl! Tap the orange ball to play again.', 4);
-      button.visible = true; button.position.copy(btnPos); button.scale.setScalar(pulse); guide(btnPos, 0.9);
-      if (clicked.some(h => gap(h, btnPos) < (h.flat ? 0.05 : 0.12)) || T > 90) { sfx.grab(); reset(); }
+      if (T - dt < 6) setTimeout(() => sfx.hoot(), 1200);
+      const pal = freePlay(dt, hs), first = name.split(' ')[0];
+      if (pal === 'pet') caption(first + ' likes that!', 'Gently does it.', 5);
+      else if (pal === 'perch') caption(first + ' likes you!', touch ? 'Let go to send it back to the nest.' : 'Try petting it with your other hand.', 5);
+      else if (T < 13) caption('Meet ' + name + '!', touch ? 'You raised an owl!' : 'You reached, held, pointed and looked around: you know VR now!', 5);
+      else caption('Stay and play', touch ? 'Stroke the owl, or press and hold in open space. Tap the orange ball to start over.' : 'Pet your owl or hold out a hand. Pinch the orange ball to start over.', 5);
+      button.visible = true; button.position.copy(btnPos); button.scale.setScalar(pulse); if (!O.petTo && !buddy && T > 13) guide(btnPos, 0.9);
+      if (clicked.some(h => gap(h, btnPos) < (h.flat ? 0.05 : 0.12)) || idle > 90) { sfx.grab(); reset(); }
     }
   }
+}
+
+// One round: the owl flies off or vanishes, peeks out of a tree and hoots; the player finds it by looking; it flies to their hand.
+function hideAndSeek(dt, hs, clicked, guide, touch) {
+  const xr = renderer.xr.isPresenting, k = trees[0].k, tree = trees[seek.round % trees.length]; seek.t += dt;
+  const peek = tree.at.clone().addScaledVector(tree.dir, -0.02 * k); peek.y += tree.at.y > headPos.y ? 0.07 * k : 0;
+  if (seek.phase === 'grow') {
+    caption('Hide and seek', 'Your owl wants to play! Trees are growing around you.', 4); O.target.set(0, 0, 0);
+    if (seek.t > 2.8) seekTo('away');
+  } else if (seek.phase === 'away') {
+    if (seek.round === 0) { // first time: just follow it with your eyes
+      caption('Hide and seek', 'Watch the owl. Where is it going?', 4); O.target.copy(peek);
+      if (O.pos.distanceTo(peek) < 0.08 || seek.t > 5) { rustle(tree); seekTo('seek'); }
+    } else {
+      caption('Ready?', 'It is going to hide again...', 4);
+      if (seek.t > 1.4) { burst(headAt(), 30, GOLD); sfx.chime(3); O.size = 0; O.pos.copy(peek); O.pos.y -= 0.17 * k; O.vel.set(0, 0, 0); seekTo('seek'); }
+    }
+  } else if (seek.phase === 'seek') {
+    caption('Look around', !xr ? 'Where is the owl? Tap its tree.' : handheld ? 'Where is the owl? Turn around with your phone to find it.' : 'Where is the owl? Turn your head and listen for the hoot.', 4);
+    const up = clamp(Math.sin(seek.t * 2 - 0.6) * 1.8 + 0.7, 0, 1);
+    O.pos.copy(peek); O.pos.y -= 0.17 * k * (1 - up * up * (3 - 2 * up)); O.target.copy(O.pos); O.vel.set(0, 0, 0);
+    seek.hoot -= dt; if (seek.hoot <= 0) { seek.hoot = 3.14; sfx.hoot(1.5); rustle(tree); }
+    const spot = tree.at.clone().add(V(0, 0.13 * k, 0)), seen = p => xr && gaze.angleTo(p.clone().sub(headPos)) < 0.24;
+    const picked = p => clicked.some(h => new THREE.Ray(h.origin, h.dir).distanceToPoint(p) < 0.2 * k);
+    seek.look = seen(spot) ? seek.look + dt : 0;
+    trees.forEach(t => { if (t !== tree) { const p = t.at.clone().add(V(0, 0.13 * k, 0)); if (picked(p)) rustle(t); } });
+    if (seek.t > 1 && (seek.look > 0.5 || picked(spot))) {
+      burst(spot, 35, GOLD); sfx.win(); O.hop = 1; seekTo('found');
+      if (xr) panelAt.copy(headPos).addScaledVector(tree.dir, 1).setY(headPos.y + (tree.at.y > headPos.y ? -0.02 : 0.24));
+    } else if (xr && seek.t > HINT_SECONDS) { // a comet of sparkles leads from where they look to the owl
+      if (!seek.trail || seek.trail.u > 1.2) seek.trail = { u: 0, from: gaze.clone() };
+      const c = seek.trail; c.u += dt / 1.5;
+      if (c.u < 1) { // turn level, never through the player
+        const to = spot.clone().sub(headPos).normalize(), a = Math.atan2(c.from.x, -c.from.z), b = Math.atan2(to.x, -to.z), turn = a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * c.u;
+        const y = clamp(THREE.MathUtils.lerp(c.from.y, to.y, c.u), -0.6, 0.6);
+        burst(headPos.clone().add(V(Math.sin(turn), y, -Math.cos(turn))), 1, GOLD, 0.05);
+      }
+    }
+  } else if (seek.phase === 'found') {
+    const h = nearestHand(hs, true), landed = h && O.pos.distanceTo(h.pos) < 0.1;
+    caption(landed ? 'Hello again!' : 'You found it!', landed ? 'It came back to you. Hold still.' : touch ? 'Press and hold in open space. The owl will come to you.' : 'Hold out your hand. The owl will come to you.', 4);
+    if (h && seek.t > 0.8) O.target.copy(h.pos).add(V(0, 0.022, 0));
+    else { O.target.copy(peek).addScaledVector(tree.dir, -0.12 * k).add(V(0, 0.06 * k, 0)); if (xr) guide(headPos.clone().addScaledVector(tree.dir, handheld ? 0.7 : 0.42).add(V(0, handheld ? -0.1 : -0.25, 0)), 1.1); }
+    if (landed) { if (!seek.held) sfx.hoot(); seek.held += dt; }
+    if (seek.held > FOUND_PERCH_SECONDS || seek.t > 25) { // 25 s: nobody gets stuck here
+      seek.round++; burst(headAt(), 20, GOLD); sfx.chime(seek.round + 1);
+      if (seek.round >= HIDES) { endSeek(); go('finale'); sfx.win(); } else seekTo('away');
+    }
+  }
+}
+// After the game: the owl flies to a hand held out and still, and enjoys being stroked. Returns 'pet', 'perch' or null.
+function freePlay(dt, hs) {
+  const middle = O.pos.clone().add(V(0, 0.09 * O.size, 0)), near = h => gap(h, middle), hadBuddy = buddy;
+  // Petting: a hand that reaches the owl. On a screen, a press that starts on the owl.
+  for (const h of hands) {
+    if (!h.active || h === buddy || (h.flat && !h.pinch)) h.petting = false;
+    else if (h.flat) h.petting = h.petting || (h.down && near(h) < 0.1);
+    else h.petting = near(h) < (h.petting ? 0.21 : 0.16) && !O.flying;
+  }
+  const petter = hs.find(h => h.petting);
+  // Perching: hands that are moving are probably reaching for the owl or the ball, so only a still hand calls it over.
+  const offered = h => h.active && !h.petting && h.pos.distanceTo(headPos) > 0.22 && gap(h, btnPos) > 0.13 && (h.flat ? h.pinch : h.pos.y > headPos.y - 0.58);
+  if (buddy && !offered(buddy)) buddy = null;
+  if (!buddy && !petter) buddy = hs.find(h => offered(h) && (h.flat || h.still > 0.4)) ?? null;
+  if (buddy) O.target.copy(buddy.pos).add(V(0, 0.022, 0)); else if (!petter || hadBuddy) O.target.set(0, 0, 0);
+  const landed = buddy && O.pos.distanceTo(buddy.pos) < 0.1;
+  O.petTo = petter ? 1 : 0; idle = petter || buddy ? 0 : idle + dt;
+  if (petter) {
+    const to = petter.flat ? petter.origin.clone().addScaledVector(petter.dir, middle.clone().sub(petter.origin).dot(petter.dir)) : petter.pos;
+    O.lean = to.clone().sub(middle).applyAxisAngle(V(0, 1, 0), -O.yaw).x >= 0 ? -1 : 1; // tip the head toward the hand
+    cooed -= dt; if (cooed <= 0) { cooed = 1.7; sfx.coo(); burst(headAt().add(V(0, 0.07 * O.size, 0)), 5, PINK, 0.14); }
+  } else cooed = Math.min(cooed, 0.15);
+  return petter ? 'pet' : landed ? 'perch' : null;
+}
+// The free hand closest to the owl. raised = ignore hands resting in a lap or at someone's side.
+function nearestHand(hs, raised = false) {
+  return hs.filter(h => h.pos.distanceTo(headPos) > 0.22 && (!h.flat || h.pinch) && (!raised || h.flat || h.pos.y > headPos.y - 0.58)).sort((a, b) => a.pos.distanceTo(O.pos) - b.pos.distanceTo(O.pos))[0];
 }
 
 function animateOwl(dt) {
@@ -398,7 +535,10 @@ function animateOwl(dt) {
   const want = to.multiplyScalar(dist > 1e-4 ? Math.min(dist * 3.5, 0.95) / dist : 0);
   O.vel.lerp(want, 1 - Math.exp(-7 * dt)); O.pos.addScaledVector(O.vel, dt);
   // Comfort: never fly into the player's face
-  const away = headAt().sub(headPos), d = away.length(); if (renderer.xr.isPresenting && d < 0.3 && d > 0.001) O.pos.addScaledVector(away, (0.3 - d) / d * Math.min(1, dt * 10));
+  const away = headAt().sub(headPos), d = away.length(); if (renderer.xr.isPresenting && d < 0.32 && d > 0.001) {
+    away.divideScalar(d); if (d < 0.3) O.pos.addScaledVector(away, (0.3 - d) * Math.min(1, dt * 10));
+    O.vel.addScaledVector(away, Math.max(0, -O.vel.dot(away))); // stop pressing closer, so it settles on a hand held near the face
+  }
   const speed = O.vel.length(); O.flying = O.flying ? speed > 0.06 : speed > 0.16;
   owl.position.copy(O.pos); owl.scale.setScalar(Math.max(0.001, O.size));
   O.hop = Math.max(0, O.hop - dt * 0.9); if (!O.flying) owl.position.y += Math.abs(Math.sin(clock * 9)) * 0.02 * O.hop;
@@ -417,8 +557,9 @@ function animateOwl(dt) {
   const hy = clamp(Math.atan2(aim.x, aim.z), -1.2, 1.2), hp = clamp(-Math.atan2(aim.y, Math.hypot(aim.x, aim.z)), -0.5, 0.4), hk = 1 - Math.exp(-7 * dt);
   head.rotation.y += (hy - head.rotation.y) * hk; head.rotation.x += (hp - body.rotation.x * 0.7 - head.rotation.x) * hk;
   head.rotation.z = Math.sin(clock * 0.8) > 0.75 && !held ? THREE.MathUtils.lerp(head.rotation.z, 0.35, hk) : head.rotation.z * (1 - hk);
+  O.pet += (O.petTo - O.pet) * hk; head.rotation.z = THREE.MathUtils.lerp(head.rotation.z, O.lean * 0.32, O.pet * 0.5); body.scale.y *= 1 - 0.04 * O.pet;
   O.chew = Math.max(0, O.chew - dt); beak.scale.y = 0.016 * (1 + (O.chew ? Math.sin(clock * 30) * 0.3 : 0));
-  O.blink -= dt; if (O.blink < -0.13) O.blink = rand(1.8, 4.5); lids.forEach(l => { l.visible = O.blink < 0; });
+  O.blink -= dt; if (O.blink < -0.13) O.blink = rand(1.8, 4.5); lids.forEach(l => { l.visible = O.blink < 0 || O.pet > 0.5; }); smiles.forEach(l => { l.visible = O.pet > 0.5; });
 }
 function animateSparks(dt) {
   sp.forEach((s, i) => { s.life -= dt; s.v.y -= 0.35 * dt; s.p.addScaledVector(s.v, dt); tmpO.position.copy(s.p); tmpO.rotation.set(clock * 3 + i, clock * 2, 0); tmpO.scale.setScalar(Math.max(0, Math.min(1, s.life * 2))); tmpO.updateMatrix(); sparks.setMatrixAt(i, tmpO.matrix); });
@@ -433,11 +574,14 @@ function fit() {
 }
 addEventListener('resize', fit); reset(); placeRoot(); fit();
 let last = 0;
-const step = dt => { readInput(); update(dt); animateOwl(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
+const step = dt => { readInput(dt); update(dt); animateOwl(dt); animateTrees(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
 renderer.setAnimationLoop(t => {
   const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t;
   step(dt);
-  if (renderer.xr.isPresenting) panel.rotation.set(-0.08, 0, 0);
+  if (renderer.xr.isPresenting) {
+    panel.position.lerp(panelAt, 1 - Math.exp(-5 * dt)); const away = panel.position.distanceTo(panelHome) > 0.02;
+    panel.rotation.set(away ? 0 : -0.08, away ? Math.atan2(headPos.x - panel.position.x, headPos.z - panel.position.z) : 0, 0);
+  } else { panel.position.copy(panelHome); panel.rotation.set(0, 0, 0); }
   renderer.render(scene, camera);
 });
 const ui = document.getElementById('ui'), enter = document.getElementById('enter'), note = document.getElementById('note');
@@ -459,4 +603,4 @@ enter.onclick = async () => {
     await renderer.xr.setSession(s); ui.hidden = true; reset();
   } catch (e) { enter.disabled = false; note.textContent = 'The headset could not start: ' + e.message; }
 };
-window.__owl = { step, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, btnPos, mouthAt, camera, V };
+window.__owl = { step, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
