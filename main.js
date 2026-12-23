@@ -1,11 +1,20 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /* ---------- Settings that are safe to tweak ---------- */
 const HOPPERS = 3, STARS = 5, WARM_SECONDS = 5, PERCH_SECONDS = 4;
 const HIDES = 3, FOUND_PERCH_SECONDS = 2.5, HINT_SECONDS = 6; // hide-and-seek: rounds, time on the hand after each find, wait before sparkles show the way
 const REACH_NEAR = 0.44, REACH_FAR = 0.55; // meters from the player to the nest: short or seated players, tall standing players
 const GRAB_FRESH = 0.16, GRAB_HELD = 0.08, GRAB_AIM = 0.07, FEED_RADIUS = 0.08; // how forgiving grasshopper grabbing and feeding are
+// Owl colors as [dark, main, light]. Each new egg gets the next one in a shuffled order. Add, change or remove lines freely.
+const OWL_COLORS = [
+  [0x35477a, 0x5f7bb5, 0x93aadf], // blue
+  [0x1f5a5c, 0x3f9a94, 0x86cfc4], // teal
+  [0x4a2f70, 0x8560b0, 0xb898dc], // purple
+  [0x7a2848, 0xc25878, 0xec9ab0], // rose
+  [0x5a3420, 0x9a6540, 0xcfa077], // brown
+  [0x3d4254, 0x7f889c, 0xbcc5d8], // silver
+];
 const NAMES_A = ['Biscuit', 'Pickle', 'Waffle', 'Juniper', 'Pebble', 'Mango', 'Clover', 'Noodle', 'Maple', 'Ziggy'];
 const NAMES_B = ['Comet', 'Moonbeam', 'Thunder', 'Whisper', 'Starling', 'Drizzle', 'Lantern', 'Tumble'];
 
@@ -83,41 +92,119 @@ const crackDots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.0022, 6, 5)
 crackPts.forEach((c, i) => crackDots.setMatrixAt(i, new THREE.Matrix4().setPosition(c.p))); crackDots.frustumCulled = false; crackDots.count = 0; egg.add(crackDots);
 
 /* ---------- Owl ---------- */
-const owl = new THREE.Group(), body = new THREE.Group(), head = new THREE.Group(); root.add(owl); owl.add(body); body.add(head);
-const blue = mat(0x5f76a8), deep = mat(0x40527f), cream = mat(0xfff0d6), apricot = mat(0xf2a65a), black = mat(0x17151f, { roughness: 0.15 });
-const amber = mat(0xffc13b, { roughness: 0.3, emissive: 0xff9d00, emissiveIntensity: 0.25 }), white = new THREE.MeshBasicMaterial({ color: 0xffffff });
-mesh(ball, blue, body, [0, 0.055, 0], [0.047, 0.056, 0.043]);
-mesh(ball, cream, body, [0, 0.05, 0.012], [0.036, 0.045, 0.036]);
-for (let r = 0; r < 3; r++) for (let i = 0; i < 3 - (r === 2 ? 1 : 0); i++) {
-  const x = (i - (r === 2 ? 0.5 : 1)) * 0.016, y = 0.066 - r * 0.014;
-  mesh(ball, apricot, body, [x, y, 0.0485 - Math.abs(x) * 0.35 - r * 0.0012], [0.0042, 0.0048, 0.0018]);
+function fuse(group) { // joins a group's own meshes into one per material, so the headset has fewer things to draw
+  const parts = group.children.filter(o => o.isMesh);
+  for (const m of new Set(parts.map(o => o.material))) {
+    const same = parts.filter(o => o.material === m); if (same.length < 2) continue;
+    const joined = mergeGeometries(same.map(o => { o.updateMatrix(); return o.geometry.clone().applyMatrix4(o.matrix); }));
+    group.remove(...same); group.add(new THREE.Mesh(joined, m));
+  }
 }
-const tail = mesh(ball, deep, body, [0, 0.022, -0.043], [0.022, 0.008, 0.032], [0.45, 0, 0]);
+const owl = new THREE.Group(), body = new THREE.Group(), head = new THREE.Group(); root.add(owl); owl.add(body); body.add(head);
+const apricot = mat(0xf0a052, { roughness: 0.6 }), black = mat(0x17151f, { roughness: 0.15 }), lidMat = mat(0xffffff);
+const amber = mat(0xffc13b, { roughness: 0.3, emissive: 0xff9d00, emissiveIntensity: 0.25 }), white = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const plumage = mat(0xffffff, { vertexColors: true });
+// Paint is mixed from six numbers: a fixed red, green and blue, plus how much of the owl's dark, main and light color to add.
+// That way the whole owl can change color without being rebuilt.
+const DARK = [0, 0, 0, 1, 0, 0], MAIN = [0, 0, 0, 0, 1, 0], LIGHT = [0, 0, 0, 0, 0, 1], paint = c => [...new THREE.Color(c).toArray(), 0, 0, 0];
+const CREAM = paint(0xfff1da), PEACH = paint(0xf4b978), TAN = paint(0xf0a052);
+const mix = (a, b, t) => { t = clamp(t, 0, 1); return a.map((v, i) => v + (b[i] - v) * t); }, ss = THREE.MathUtils.smoothstep;
+function form(w, h, shape, color, front) { // a ball pushed into shape and painted point by point; front = finest detail facing the player
+  let g = new THREE.SphereGeometry(1, w, h); if (front) g.rotateX(Math.PI / 2);
+  g.deleteAttribute('uv'); g.deleteAttribute('normal'); g = mergeVertices(g, 1e-5);
+  const p = g.attributes.position, fixed = [], dyed = [];
+  for (let i = 0; i < p.count; i++) { const d = V().fromBufferAttribute(p, i).normalize(), q = shape(d), c = color(q, d); p.setXYZ(i, q.x, q.y, q.z); fixed.push(...c.slice(0, 3)); dyed.push(...c.slice(3)); }
+  g.setAttribute('fixed', new THREE.Float32BufferAttribute(fixed, 3)); g.setAttribute('dyed', new THREE.Float32BufferAttribute(dyed, 3)); g.computeVertexNormals(); return g;
+}
+const feather = (len, w, thick, from, to, edge, point = 0.5) => form(12, 9, d => { // hangs down from its root
+  const t = (1 - d.y) / 2; return V(d.x * w * (1 + 0.45 * Math.sin(Math.PI * Math.min(1, t * 1.15)) - (t > 0.7 ? (t - 0.7) * point : 0)), -len * t, d.z * thick);
+}, p => { const t = -p.y / len, c = mix(from, to, ss(t, 0.2, 1)); return edge ? mix(c, edge, ss(t, 0.8, 0.97)) : c; });
+const slim = y => 1 - 0.16 * y - 0.1 * y * y; // narrower toward the shoulders
+mesh(form(64, 44, d => V(d.x * 0.0485 * slim(d.y), 0.054 + d.y * 0.057, d.z * 0.044 * slim(d.y)),
+  (p, d) => mix(mix(DARK, MAIN, ss(p.y, 0, 0.075)), CREAM, ss(d.z, 0.1, 0.2) * (1 - ss(Math.hypot(p.x / 0.0365, (p.y - 0.062) / 0.056), 0.9, 1.06))), true), plumage, body);
+[[0.092, 4], [0.079, 5], [0.066, 4], [0.053, 5], [0.041, 4]].forEach(([y, n], row) => { // overlapping chest feathers
+  for (let i = 0; i < n; i++) {
+    const x = (i - (n - 1) / 2) * 0.0145, dy = (y - 0.054) / 0.057, k = slim(dy), q = 1 - dy * dy - (x / (0.0485 * k)) ** 2; if (q <= 0) continue;
+    mesh(feather(0.021, 0.0072, 0.0024, CREAM, mix(CREAM, PEACH, 0.35 + 0.1 * row), mix(PEACH, TAN, 0.75), 0), plumage, body, [x, y + 0.003, Math.sqrt(q) * 0.044 * k - 0.0012], [1, 1, 1], [-0.1 - dy * 0.7, x * 13, 0]);
+  }
+});
+fuse(body);
+const tail = new THREE.Group(); tail.position.set(0, 0.034, -0.034); tail.rotation.x = 0.95; body.add(tail);
+[-2, -1, 0, 1, 2].forEach(i => mesh(feather(0.046 - Math.abs(i) * 0.004, 0.0085, 0.0022, DARK, MAIN, LIGHT), plumage, tail, [i * 0.003, 0, -Math.abs(i) * 0.0012], [1, 1, 1], [0, 0, i * 0.17])); fuse(tail);
 const feet = [-1, 1].map(s => {
-  const f = new THREE.Group(); f.position.set(s * 0.018, 0.003, 0.02); body.add(f);
-  [-0.35, 0, 0.35].forEach(a => mesh(ball, apricot, f, [Math.sin(a) * 0.011, 0, Math.cos(a) * 0.011], [0.0035, 0.0035, 0.009], [0, a, 0])); return f;
+  const f = new THREE.Group(); f.position.set(s * 0.018, 0.003, 0.022); body.add(f);
+  [-0.42, 0, 0.42].forEach(a => mesh(ball, apricot, f, [Math.sin(a) * 0.011, 0, Math.cos(a) * 0.011], [0.0038, 0.0036, 0.0095], [0, a, 0])); mesh(ball, apricot, f, [0, 0.001, -0.004], [0.0038, 0.0036, 0.005]); fuse(f); return f;
 });
 head.position.set(0, 0.106, 0.002);
-mesh(ball, blue, head, [0, 0.018, 0], [0.05, 0.042, 0.044]);
-const lids = [], smiles = [], tufts = [];
+// Heart-shaped face: how far a point is outside (+) or inside (-) its outline
+const blend = (a, b, k) => { const h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1); return b + (a - b) * h - k * h * (1 - h); };
+const faceEdge = (x, y) => blend(blend(Math.hypot(x - 0.0205, y - 0.0195) - 0.0225, Math.hypot(x + 0.0205, y - 0.0195) - 0.0225, 0.004), Math.hypot(x, y - clamp(y, 0.001, 0.006)) - 0.0125, 0.012);
+const onHead = (across, turn) => V(Math.cos(turn) * Math.sin(across) * 0.0525, 0.019 + Math.sin(turn) * Math.sin(across) * 0.043 * (1 - 0.05 * Math.sin(turn) * Math.sin(across)), Math.cos(across) * 0.046);
+const outline = new Map(); // where the face ends in each direction, so rings of points can follow it for a clean edge
+const faceEnds = turn => {
+  const key = turn.toFixed(4); if (outline.has(key)) return outline.get(key);
+  let lo = 0, hi = 1.45; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2, p = onHead(m, turn); if (faceEdge(p.x, p.y) < 0) lo = m; else hi = m; } outline.set(key, lo); return lo;
+};
+mesh(form(96, 64, d => {
+  const u = Math.acos(clamp(d.z, -1, 1)) / Math.PI, turn = Math.hypot(d.x, d.y) < 1e-6 ? 0 : Math.atan2(d.y, d.x), end = faceEnds(turn);
+  const p = onHead(u < 0.45 ? end * (1 - (1 - u / 0.45) ** 1.7) : end + (Math.PI - end) * ((u - 0.45) / 0.55) ** 1.7, turn);
+  if (p.z > 0) { const f = faceEdge(p.x, p.y); p.z += 0.0022 * Math.exp(-(((f - 0.001) / 0.0028) ** 2)) - 0.0025 * ss(-f, 0, 0.012); } return p; // raised rim, dished face
+}, p => {
+  const f = faceEdge(p.x, p.y), top = mix(MAIN, DARK, ss(p.y, 0.03, 0.06) * 0.75); if (p.z < 0.004) return top;
+  return mix(mix(CREAM, PEACH, ss(-f, 0.009, 0.016) * 0.45), mix(DARK, top, ss(f, 0.0018, 0.0055)), ss(f, -0.0008, 0.0012));
+}, true), plumage, head);
+const lids = [], smiles = [], tufts = [], EYE = 0.0152;
 [-1, 1].forEach(s => {
-  mesh(ball, cream, head, [s * 0.019, 0.018, 0.027], [0.0245, 0.0265, 0.0185]);
-  mesh(ball, amber, head, [s * 0.02, 0.02, 0.0405], [0.0145, 0.0145, 0.0065]);
-  mesh(ball, black, head, [s * 0.0195, 0.02, 0.0445], [0.0098, 0.0098, 0.0037]);
-  mesh(ball, white, head, [s * 0.0195 + 0.0035, 0.0245, 0.0475], [0.0028, 0.0028, 0.0014]);
-  const lid = mesh(ball, blue, head, [s * 0.02, 0.02, 0.0415], [0.0158, 0.0158, 0.0085]); lid.visible = false; lids.push(lid);
-  const smile = mesh(new THREE.TorusGeometry(0.0085, 0.0012, 6, 18, Math.PI), black, head, [s * 0.02, 0.0165, 0.0492]); smile.visible = false; smiles.push(smile);
-  const t = new THREE.Group(); t.position.set(s * 0.032, 0.046, 0.004); t.rotation.z = -s * 0.5; head.add(t);
-  mesh(cone, deep, t, [0, 0.01, 0], [0.011, 0.03, 0.008]); tufts.push(t);
+  const at = (x, y, z) => V(x * EYE, y * EYE, z * EYE).applyEuler(turn).add(V(s * 0.0205, 0.0205, 0.0388)).toArray(), turn = new THREE.Euler(-0.03, s * 0.22, 0), r = [-0.03, s * 0.22, 0];
+  const part = (m, p, sx, sz) => mesh(ball, m, head, at(...p), [EYE * sx, EYE * sx, EYE * sz], r);
+  part(apricot, [0, 0, -0.05], 1.07, 0.44); part(amber, [0, 0, 0], 1, 0.5); part(black, [-s * 0.05, 0, 0.2], 0.74, 0.38);
+  mesh(ball, white, head, V(0.26 * EYE, 0.32 * EYE, 0.5 * EYE).applyEuler(new THREE.Euler(-0.03, 0, 0)).add(V(s * 0.0205, 0.0205, 0.0388)).toArray(), [EYE * 0.2, EYE * 0.2, EYE * 0.07]); // one gleam, on the same side in both eyes
+  const face = new THREE.Group(); head.add(face);
+  const lid = mesh(ball, lidMat, face, at(0, 0, 0.03), [EYE * 1.08, EYE * 1.08, EYE * 0.72], r); lid.visible = false; lids.push(lid);
+  const smile = mesh(new THREE.TorusGeometry(EYE * 0.62, EYE * 0.085, 8, 20, Math.PI), black, face, at(0, -0.25, 0.7), [1, 1, 1], r); smile.visible = false; smiles.push(smile);
+  const t = new THREE.Group(); t.position.set(s * 0.024, 0.049, 0.018); t.rotation.set(-0.3, s * 0.35, -s * 0.85); head.add(t);
+  [[0, 0.047, 0.0052, 0.1], [0.004, 0.038, 0.005, -0.1], [-0.004, 0.036, 0.0048, 0.3], [0.008, 0.028, 0.0046, -0.28]]
+    .forEach(([x, len, w, a], i) => mesh(feather(len, w, 0.0032, i % 2 ? MAIN : DARK, i % 2 ? LIGHT : MAIN, null, 2.2), plumage, t, [s * x, -0.007, -i * 0.0012], [1, 1, 1], [Math.PI, 0, s * a]));
+  fuse(t); tufts.push(t);
 });
-const beak = mesh(cone, apricot, head, [0, 0.006, 0.049], [0.0062, 0.016, 0.0065], [Math.PI - 0.35, 0, 0]);
+fuse(head);
+const beak = mesh(new THREE.ConeGeometry(1, 1, 16, 8), apricot, head, [0, 0.006, 0.049]);
+{ // bend the cone into a hooked beak
+  const p = beak.geometry.attributes.position, w = 0.0062, len = 0.018;
+  for (let i = 0; i < p.count; i++) {
+    const t = p.getY(i) + 0.5, k = 0.8 * Math.min(2.2, Math.sqrt(Math.max(0, 1 - t * t)) / Math.max(0.001, 1 - t)) * w; // t: 0 at the root, 1 at the tip
+    p.setXYZ(i, p.getX(i) * k, -t * len, p.getZ(i) * k + w * (0.9 * Math.sin(t * 2.1) - 0.15 * t * t));
+  }
+  beak.geometry.rotateX(0.12).translate(0, 0.0085, -0.0038).computeVertexNormals();
+}
+// Wings: three layers of feathers. Each wing is one mesh with two poses, folded against the body (0) and fanned out (1).
 const wings = [-1, 1].map(s => {
-  const w = new THREE.Group(); w.position.set(s * 0.042, 0.082, -0.003); body.add(w);
-  mesh(ball, deep, w, [s * 0.006, -0.03, 0], [0.0095, 0.038, 0.027]);
-  [0, 1, 2].forEach(i => mesh(ball, blue, w, [s * 0.009, -0.05 - i * 0.004, -0.014 + i * 0.012], [0.006, 0.018, 0.008]));
-  return w;
+  const parts = [], hug = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.1, s * 0.42, 0));
+  [[5, 0.074, 0.0022, DARK, mix(DARK, MAIN, 0.4), LIGHT, 0.12, 0.52, -0.12, 1.05, 0.002, 0, 0.004, 0.3],
+    [4, 0.05, 0.0024, mix(DARK, MAIN, 0.6), MAIN, mix(LIGHT, CREAM, 0.15), 0.02, 0.42, -0.1, 0.95, 0.0045, 0, 0.006, 0],
+    [3, 0.03, 0.003, MAIN, mix(MAIN, LIGHT, 0.3), mix(LIGHT, CREAM, 0.35), -0.05, 0.4, -0.1, 0.8, 0.0066, 0.002, 0.007, 0]
+  ].forEach(([n, len, thick, from, to, edge, fold0, fold1, fan0, fan1, x, y, z, grow]) => {
+    for (let i = 0; i < n; i++) {
+      const u = i / (n - 1), g = feather(len * (1 - grow * (1 - u) ** 2 * 0.6 - (u > 0.8 ? 0.03 : 0)), 0.0105, thick, from, to, edge).rotateY(Math.PI / 2), at = [s * (x - u * 0.0022), y, z - u * 0.004];
+      const open = g.clone().rotateX(THREE.MathUtils.lerp(fan0, fan1, u)).translate(...at);
+      g.rotateX(THREE.MathUtils.lerp(fold0, fold1, u)).translate(...at).applyMatrix4(hug); g.morphAttributes.position = [open.attributes.position]; g.morphAttributes.normal = [open.attributes.normal]; parts.push(g);
+    }
+  });
+  return mesh(mergeGeometries(parts), plumage, body, [s * 0.041, 0.086, -0.004]);
 });
-const O = { pos: V(), vel: V(), target: V(), look: V(0, 0.2, 1), size: 0, sizeTo: 0, grow: 0, growTo: 0, yaw: 0, flap: 0, blink: 2, hop: 0, chew: 0, flying: false, pet: 0, petTo: 0, lean: 1 };
+const dyes = []; // every painted mesh, with its paint recipe kept off the graphics card
+owl.traverse(o => { if (o.material === plumage) { const a = o.geometry.attributes; dyes.push({ g: o.geometry, fixed: a.fixed.array, dyed: a.dyed.array }); o.geometry.deleteAttribute('fixed'); o.geometry.deleteAttribute('dyed'); o.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(a.position.count * 3), 3)); } });
+function dressOwl(hexes) {
+  const c = hexes.map(h => new THREE.Color(h).toArray());
+  dyes.forEach(({ g, fixed, dyed }) => { const out = g.attributes.color; for (let i = 0; i < fixed.length; i++) { const j = i - i % 3; out.array[i] = fixed[i] + dyed[j] * c[0][i % 3] + dyed[j + 1] * c[1][i % 3] + dyed[j + 2] * c[2][i % 3]; } out.needsUpdate = true; });
+  lidMat.color.set(hexes[1]).lerp(new THREE.Color(hexes[2]), 0.25); spotMat.color.set(hexes[2]); // the egg's spots hint at who is inside
+}
+let deck = [], worn = null; // shuffled, so no color repeats until all have been seen
+function nextColor() {
+  if (!deck.length) { deck = OWL_COLORS.map(c => [Math.random(), c]).sort((a, b) => a[0] - b[0]).map(c => c[1]); if (deck.length > 1 && deck[0] === worn) deck.push(deck.shift()); }
+  worn = deck.shift(); dressOwl(worn);
+}
+const O = { pos: V(), vel: V(), target: V(), look: V(0, 0.2, 1), size: 0, sizeTo: 0, grow: 0, growTo: 0, yaw: 0, flap: 0, blink: 2, hop: 0, chew: 0, flying: false, pet: 0, petTo: 0, lean: 1, fan: 0 };
 const headAt = () => O.pos.clone().add(V(0, 0.115 * O.size, 0));
 const mouthAt = () => beak.getWorldPosition(V()).sub(root.position).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
 
@@ -128,14 +215,6 @@ function limb(parent, from, to, r1, r2, m) { // a thin tapered rod between two p
   o.quaternion.setFromUnitVectors(V(0, 1, 0), b.sub(a).normalize());
 }
 const hopperHome = [V(-0.15, 0.03, 0.15), V(0.15, 0.03, 0.15), V(-0.15, 0.13, 0.12), V(0.15, 0.13, 0.12)];
-function fuse(group) { // joins a group's own meshes into one per material, so the headset has fewer things to draw
-  const parts = group.children.filter(o => o.isMesh);
-  for (const m of new Set(parts.map(o => o.material))) {
-    const same = parts.filter(o => o.material === m); if (same.length < 2) continue;
-    const joined = mergeGeometries(same.map(o => { o.updateMatrix(); return o.geometry.clone().applyMatrix4(o.matrix); }));
-    group.remove(...same); group.add(new THREE.Mesh(joined, m));
-  }
-}
 for (let i = 0; i < HOPPERS; i++) {
   const g = new THREE.Group(); root.add(g);
   const leaf = mesh(ball, mat(0x6fae5c), g, [0, -0.013, 0], [0.046, 0.002, 0.021]);
@@ -266,30 +345,39 @@ const sfx = {
 };
 
 /* ---------- Input: hands, controllers and mouse/touch all become the same thing ---------- */
-const hands = [0, 1, 2].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === 2, src: null, held: new Set(), last: V(), still: 0, petting: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V() }));
+// Four slots for the headset's or phone's inputs (some headsets report extra ones for a pinch), then one for the mouse.
+const MOUSE = 4, hands = [0, 1, 2, 3, 4].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === MOUSE, src: null, held: new Set(), last: V(), still: 0, petting: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V() }));
 // `flat` = a mouse or a finger on a phone screen: it aims a ray instead of reaching into the room.
 const press = (H, b) => { if (!H.held.has(b)) { H.held.add(b); H.down = true; } H.pinch = true; };
 const release = (H, b) => { H.held.delete(b); H.pinch = H.held.size > 0; };
 const releaseAll = H => { H.held.clear(); H.pinch = false; };
 const isController = h => h.src && !h.src.hand && !h.flat;
 let handheld = false; // true in AR on a phone or tablet
+let pointing = false; // true in a headset that only says where a pinch is aimed, for example when hand tracking was not allowed
+let pinchEvents = false; // true once the headset has reported a bare-hand pinch itself; until then the game also watches the fingertips
+const tracked = () => hands.some(h => h.src && !h.flat);
 const dots = hands.map(() => mesh(ball, new THREE.MeshBasicMaterial({ color: 0xffd95a, transparent: true, opacity: 0.75 }), root, [0, 0, 0], [0.006, 0.006, 0.006]));
-const ctl = [0, 1].map(i => {
+const ctl = [0, 1, 2, 3].map(i => {
   const c = renderer.xr.getController(i), g = renderer.xr.getControllerGrip(i), h = renderer.xr.getHand(i); scene.add(c, g, h);
   const H = hands[i];
-  c.addEventListener('connected', e => { H.src = e.data; H.flat = e.data.targetRayMode === 'screen'; if (H.flat) handheld = true; else if (e.data.targetRayMode === 'tracked-pointer') handheld = false; });
+  c.addEventListener('connected', e => { 
+    const src = e.data, screen = src.targetRayMode === 'screen'; H.src = src;
+    H.flat = screen || src.targetRayMode !== 'tracked-pointer' || !(src.hand || src.gripSpace); // no position to reach with, only a direction
+    if (screen) handheld = true; else if (!H.flat) handheld = false;
+    pointing = !handheld && !tracked();
+  });
   c.addEventListener('disconnected', () => { H.src = null; H.flat = false; releaseAll(H); });
   // Beginners squeeze whichever button they find, so trigger and grip both count (A/B/X/Y are read in readInput).
-  c.addEventListener('selectstart', () => press(H, 'trigger')); c.addEventListener('selectend', () => release(H, 'trigger'));
+  c.addEventListener('selectstart', () => { if (H.src?.hand) pinchEvents = true; press(H, 'trigger'); }); c.addEventListener('selectend', () => release(H, 'trigger'));
   c.addEventListener('squeezestart', () => press(H, 'grip')); c.addEventListener('squeezeend', () => release(H, 'grip'));
   return { c, g, h };
 });
 const rayc = new THREE.Raycaster(), mouse = new THREE.Vector2();
 const el = renderer.domElement;
-const setMouse = e => { mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); hands[2].active = true; };
+const setMouse = e => { mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); hands[MOUSE].active = true; };
 el.addEventListener('pointermove', setMouse);
-el.addEventListener('pointerdown', e => { setMouse(e); audioOn(); el.setPointerCapture(e.pointerId); hands[2].pinch = hands[2].down = true; });
-const mouseUp = e => { hands[2].pinch = false; if (e.pointerType !== 'mouse') hands[2].active = false; };
+el.addEventListener('pointerdown', e => { setMouse(e); audioOn(); el.setPointerCapture(e.pointerId); hands[MOUSE].pinch = hands[MOUSE].down = true; });
+const mouseUp = e => { hands[MOUSE].pinch = false; if (e.pointerType !== 'mouse') hands[MOUSE].active = false; };
 el.addEventListener('pointerup', mouseUp); el.addEventListener('pointercancel', mouseUp);
 
 const headPos = V(0, 0.3, 0.65), headW = V(), headDir = V(), gaze = V(0, 0, -1); // gaze = where the player looks, in game space
@@ -301,19 +389,23 @@ function readInput(dt) {
   ctl.forEach(({ c, g, h }, i) => {
     const H = hands[i]; H.active = false; if (!xr || !H.src) return;
     const a = h.joints?.['index-finger-tip'], b = h.joints?.['thumb-tip'];
-    if (H.flat) { // finger on a phone screen: use the point on its ray that passes closest to the nest
-      if (!c.visible) return; H.active = true; c.getWorldPosition(H.origin); root.worldToLocal(H.origin);
+    if (H.flat) { // a finger on a phone screen, or an aimed pinch: use the point on its ray that passes closest to the nest
+      if (!c.visible || (!handheld && tracked())) return; H.active = true; c.getWorldPosition(H.origin); root.worldToLocal(H.origin);
       H.dir.set(0, 0, -1).applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion())).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
       H.pos.copy(H.origin).addScaledVector(H.dir, Math.max(0.3, V(0, 0.08, 0.08).sub(H.origin).dot(H.dir))); return;
     }
     if (!H.src.hand) [4, 5].forEach(n => { if (H.src.gamepad?.buttons[n]?.pressed) press(H, n); else release(H, n); });
-    if (H.src.hand) { if (!a?.visible || !b?.visible) return; a.getWorldPosition(H.pos); H.pos.lerp(b.getWorldPosition(V()), 0.5); }
+    if (H.src.hand) {
+      if (!a?.visible || !b?.visible) { if (!pinchEvents) release(H, 'trigger'); return; }
+      const thumb = b.getWorldPosition(V()), apart = a.getWorldPosition(H.pos).distanceTo(thumb); H.pos.lerp(thumb, 0.5);
+      if (!pinchEvents) { H.touching = apart < 0.017 ? (H.touching ?? 0) + dt : 0; if (H.touching > 0.12) press(H, 'trigger'); else if (apart > 0.03) release(H, 'trigger'); }
+    }
     else { if (!g.visible) return; g.getWorldPosition(H.pos); }
     H.active = true; root.worldToLocal(H.pos);
     if (c.visible) { c.getWorldPosition(H.origin); H.dir.set(0, 0, -1).applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion())); }
     root.worldToLocal(H.origin); H.dir.applyAxisAngle(V(0, 1, 0), -root.rotation.y);
   });
-  const M = hands[2]; if (xr) M.active = false;
+  const M = hands[MOUSE]; if (xr) M.active = false;
   else if (M.active) {
     rayc.setFromCamera(mouse, camera); M.origin.copy(rayc.ray.origin); root.worldToLocal(M.origin); M.dir.copy(rayc.ray.direction);
     M.pos.copy(M.origin).addScaledVector(M.dir, (0.08 - M.origin.z) / M.dir.z);
@@ -341,7 +433,7 @@ function reset() {
   Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0 }); buddy = null; idle = 0; hands.forEach(h => { h.fresh = true; h.wait = 0; }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
   hoppers.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
   stars.forEach(s => root.remove(s.m)); stars = [];
-  name = pick(NAMES_A) + ' ' + pick(NAMES_B);
+  name = pick(NAMES_A) + ' ' + pick(NAMES_B); nextColor();
 }
 function placeRoot(ease = 1) { // put the nest within easy reach of this player, sitting or standing
   if (!renderer.xr.isPresenting) { root.position.set(0, 1, 0); root.rotation.y = 0; setStump(1); return; }
@@ -359,11 +451,11 @@ function update(dt) {
   T += dt; clock += dt; ring.visible = false; button.visible = false; panel.visible = !(state === 'finale' && T > 1.8 && T < 6);
   const hs = live(), clicked = hs.filter(h => h.down), pulse = 1 + Math.sin(clock * 4) * 0.12;
   const guide = (p, r = 1) => { ring.visible = true; ring.position.copy(p); ring.scale.setScalar(r * pulse); ring.lookAt(headW); };
-  const touch = !renderer.xr.isPresenting || handheld, ctrl = hs.some(isController);
+  const touch = !renderer.xr.isPresenting || handheld || pointing, ctrl = hs.some(isController);
   // Staff shortcut: raise both hands to eye level and pinch (or hold both triggers) for 3 seconds to restart.
   // The raised hands matter: beginners often squeeze both hands without meaning anything by it.
   const raised = h => h.active && !h.flat && h.held.has('trigger') && h.pos.y > headPos.y - 0.05;
-  both = raised(hands[0]) && raised(hands[1]) && state !== 'ready' ? both + dt : 0;
+  both = hands.filter(raised).length > 1 && state !== 'ready' ? both + dt : 0;
   if (both > 3) { reset(); return; }
 
   hoppers.forEach((b, i) => {
@@ -373,11 +465,12 @@ function update(dt) {
 
   if (state === 'ready') {
     placeRoot(T < 0.1 ? 1 : 1 - Math.exp(-3 * dt));
-    caption('Owl Hatchling', touch ? 'Tap or click anywhere to begin.' : ctrl ? 'Get comfortable, then squeeze the trigger to begin.' : 'Get comfortable, then touch your thumb and finger together to begin.');
+    const unseen = !touch && !hs.length && T > 5; // nothing to play with: hands out of view, controllers asleep, or hand tracking not allowed
+    caption('Owl Hatchling', unseen ? 'Hold up your hands or pick up a controller. Not working? Restart and allow hand tracking.' : pointing ? 'Get comfortable, then touch your thumb and finger together to begin.' : touch ? 'Tap or click anywhere to begin.' : ctrl ? 'Get comfortable, then squeeze the trigger to begin.' : 'Get comfortable, then touch your thumb and finger together to begin.');
     if (T > 1 && clicked.length) { placeRoot(1); sfx.grab(); go('warm'); }
   } else if (state === 'warm') {
     const c = V(0, 0.05, 0), near = hs.some(h => gap(h, c) < (h.flat ? 0.08 : 0.17));
-    caption('Reach', near ? handheld ? 'It feels you! Keep holding.' : 'It feels you! Keep your hand there.' : handheld ? 'Something is inside. Press and hold on the egg to warm it.' : hands[2].active && hs.length === 1 ? 'Something is inside. Hold over the egg to warm it.' : 'Something is inside. Hold your hand close to the egg to warm it.', 0);
+    caption('Reach', near ? handheld || pointing ? 'It feels you! Keep holding.' : 'It feels you! Keep your hand there.' : pointing ? 'Something is inside. Aim at the egg, then pinch and hold to warm it.' : handheld ? 'Something is inside. Press and hold on the egg to warm it.' : hands[MOUSE].active && hs.length === 1 ? 'Something is inside. Hold over the egg to warm it.' : 'Something is inside. Hold your hand close to the egg to warm it.', 0);
     if (near) { const was = Math.floor(warm * 5); warm = Math.min(1, warm + dt / WARM_SECONDS); if (Math.floor(warm * 5) > was) sfx.crack(); }
     else guide(c, 1.9);
     shellMat.emissiveIntensity = warm * 0.45 + (near ? 0.08 + Math.sin(clock * 6) * 0.05 : 0);
@@ -567,11 +660,12 @@ function animateOwl(dt) {
   O.yaw += Math.atan2(Math.sin(yaw - O.yaw), Math.cos(yaw - O.yaw)) * (1 - Math.exp(-6 * dt)); owl.rotation.y = O.yaw;
   body.rotation.x += ((O.flying ? 0.5 : 0) - body.rotation.x) * k * 1.5;
   const breathe = 1 + Math.sin(clock * 2.4) * 0.015; body.scale.set(breathe, 2 - breathe, breathe);
+  O.fan += ((O.flying ? 1 : O.hop * 0.7) - O.fan) * (1 - Math.exp(-9 * dt));
   wings.forEach((w, i) => {
     const s = i ? 1 : -1, a = O.flying ? 1.45 + Math.sin(clock * 21) * 0.8 : 0.1 + O.hop * (0.7 + Math.sin(clock * 24) * 0.5);
-    w.rotation.z += (s * a - w.rotation.z) * (1 - Math.exp(-22 * dt)); w.scale.set(1, 0.65 + O.grow * 0.6, 0.8 + O.grow * 0.35);
+    w.rotation.z += (s * a - w.rotation.z) * (1 - Math.exp(-22 * dt)); w.scale.set(1, 0.7 + O.grow * 0.3, 0.75 + O.grow * 0.25); w.morphTargetInfluences[0] = O.fan;
   });
-  tufts.forEach(t => t.scale.setScalar(0.45 + O.grow * 0.75)); tail.scale.z = 0.02 + O.grow * 0.02;
+  tufts.forEach(t => t.scale.setScalar(0.45 + O.grow * 0.55)); tail.scale.setScalar(0.7 + O.grow * 0.3);
   feet.forEach(f => { f.rotation.x = O.flying ? 0.9 : 0; });
   // Head follows a held grasshopper, otherwise the player
   const held = hoppers.find(b => b.by), aim = (held ? held.g.position : headPos).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
@@ -579,7 +673,7 @@ function animateOwl(dt) {
   head.rotation.y += (hy - head.rotation.y) * hk; head.rotation.x += (hp - body.rotation.x * 0.7 - head.rotation.x) * hk;
   head.rotation.z = Math.sin(clock * 0.8) > 0.75 && !held ? THREE.MathUtils.lerp(head.rotation.z, 0.35, hk) : head.rotation.z * (1 - hk);
   O.pet += (O.petTo - O.pet) * hk; head.rotation.z = THREE.MathUtils.lerp(head.rotation.z, O.lean * 0.32, O.pet * 0.5); body.scale.y *= 1 - 0.04 * O.pet;
-  O.chew = Math.max(0, O.chew - dt); beak.scale.y = 0.016 * (1 + (O.chew ? Math.sin(clock * 30) * 0.3 : 0));
+  O.chew = Math.max(0, O.chew - dt); beak.scale.y = (1 + (O.chew ? Math.sin(clock * 30) * 0.3 : 0));
   O.blink -= dt; if (O.blink < -0.13) O.blink = rand(1.8, 4.5); lids.forEach(l => { l.visible = O.blink < 0 || O.pet > 0.5; }); smiles.forEach(l => { l.visible = O.pet > 0.5; });
 }
 function animateSparks(dt) {
@@ -611,7 +705,8 @@ async function check() {
   try { if (await navigator.xr?.isSessionSupported('immersive-ar')) mode = 'immersive-ar'; else if (await navigator.xr?.isSessionSupported('immersive-vr')) mode = 'immersive-vr'; } catch { /* no headset */ }
   if (mode) { enter.hidden = false; enter.textContent = mode === 'immersive-ar' ? 'Start in your room' : 'Start in headset'; note.textContent = 'Clear some space around you, then start.'; }
   else if (document.featurePolicy?.allowsFeature?.('xr-spatial-tracking') === false) note.textContent = 'Preview mode. This website blocks headset mode, so the full game needs a different host.';
-  else note.textContent = 'Preview mode. Open this page in the Quest browser to play in your room.';
+  else if (/Android/.test(navigator.userAgent) && /Firefox|SamsungBrowser|OPR\/|EdgA|DuckDuckGo/.test(navigator.userAgent)) note.textContent = 'Preview mode. To play in your room, open this page in Chrome.';
+  else note.textContent = 'Preview mode. To play in your room, open this page in the web browser on your headset.';
 }
 check();
 enter.onclick = async () => {
@@ -620,8 +715,10 @@ enter.onclick = async () => {
     const s = await navigator.xr.requestSession(mode, { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
     handheld = s.interactionMode === 'screen-space';
     if (mode === 'immersive-ar') scene.background = null;
-    s.addEventListener('end', () => { scene.background = BG; ui.hidden = false; enter.disabled = false; handheld = false; hands.forEach(releaseAll); reset(); setTimeout(() => { placeRoot(); fit(); }, 50); });
+    s.addEventListener('end', () => { scene.background = BG; ui.hidden = false; enter.disabled = false; handheld = pointing = pinchEvents = false; hands.forEach(releaseAll); reset(); setTimeout(() => { placeRoot(); fit(); }, 50); });
     await renderer.xr.setSession(s); ui.hidden = true; reset();
-  } catch (e) { enter.disabled = false; note.textContent = 'The headset could not start: ' + e.message; }
+  } catch (e) { enter.disabled = false; note.textContent = e.name === 'NotAllowedError' || e.name === 'SecurityError'
+    ? 'The game needs permission to use your room and your hands. Press start again and choose Allow. If nothing asks you, allow it in the browser\'s settings for this site.'
+    : 'Could not start: ' + e.message; }
 };
-window.__owl = { step, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
+window.__owl = { step, owl, dressOwl, OWL_COLORS, get worn() { return worn; }, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };

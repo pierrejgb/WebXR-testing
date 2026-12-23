@@ -1,6 +1,6 @@
 # Owl Hatchling
 
-A 3-4 minute WebXR mixed reality game for first-time headset users (Meta Quest 3).
+A 3-4 minute WebXR mixed reality game for first-time headset users (Meta Quest 3 and Samsung Galaxy XR).
 
 - `main.js`: the whole game. Settings such as grasshopper and star counts are at the top.
 - `build.mjs`: bundles everything into one file, `index.html`.
@@ -20,6 +20,15 @@ to restart.
 
 In free play, squeezing any button, pinching for a moment, or lowering the hand sends the owl back to the nest.
 
-Status: the whole game was tested on a Quest 3 by an adult and a 7-year-old (2026-12-23). Sending the
-owl home from a hand, and petting it with only one controller, were added after that test and have only
-been tried in a headset simulator. AR on Android phones has not been tried on a real phone.
+Owl colors: each new egg gets the next color in a shuffled order, and the egg's spots hint at it. The
+list is `OWL_COLORS` at the top of `main.js`.
+
+Headsets: the game asks for hand tracking and also works with controllers. On Galaxy XR, use Chrome and
+choose Allow when it asks about the room and hands. If hand tracking is refused, the game falls back to
+aiming and pinching. AR on Android phones works in Chrome but is not a priority.
+
+Status (2026-12-23):
+- Tested on a Quest 3 by an adult and a 7-year-old: the whole game with the earlier owl.
+- Tried on an Android phone in Chrome: works.
+- Only tested in a headset simulator: the new owl and its colors, sending the owl home from a hand,
+  petting with one controller, and the Galaxy XR input handling. It has not been tried on a Galaxy XR.
