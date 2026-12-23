@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /* ---------- Settings that are safe to tweak ---------- */
-const WORMS = 3, STARS = 5, WARM_SECONDS = 5, PERCH_SECONDS = 4;
+const HOPPERS = 3, STARS = 5, WARM_SECONDS = 5, PERCH_SECONDS = 4;
 const REACH_NEAR = 0.44, REACH_FAR = 0.55; // meters from the player to the nest: short or seated players, tall standing players
-const GRAB_FRESH = 0.16, GRAB_HELD = 0.08, GRAB_AIM = 0.07, FEED_RADIUS = 0.08; // how forgiving worm grabbing and feeding are
+const GRAB_FRESH = 0.16, GRAB_HELD = 0.08, GRAB_AIM = 0.07, FEED_RADIUS = 0.08; // how forgiving grasshopper grabbing and feeding are
 const NAMES_A = ['Biscuit', 'Pickle', 'Waffle', 'Juniper', 'Pebble', 'Mango', 'Clover', 'Noodle', 'Maple', 'Ziggy'];
 const NAMES_B = ['Comet', 'Moonbeam', 'Thunder', 'Whisper', 'Starling', 'Drizzle', 'Lantern', 'Tumble'];
 
@@ -118,21 +119,43 @@ const O = { pos: V(), vel: V(), target: V(), look: V(0, 0.2, 1), size: 0, sizeTo
 const headAt = () => O.pos.clone().add(V(0, 0.115 * O.size, 0));
 const mouthAt = () => beak.getWorldPosition(V()).sub(root.position).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
 
-/* ---------- Worms, stars, sparks, guide ring, button ---------- */
-const worms = [], wormSkin = mat(0xe88a8f, { roughness: 0.45, emissive: 0x8c3040, emissiveIntensity: 0.25 }), wormBand = mat(0xf7b9ae, { roughness: 0.45, emissive: 0x8c3040, emissiveIntensity: 0.25 });
-const wormHome = [V(-0.15, 0.03, 0.15), V(0.15, 0.03, 0.15), V(-0.15, 0.13, 0.12), V(0.15, 0.13, 0.12)];
-for (let i = 0; i < WORMS; i++) {
+/* ---------- Grasshoppers, stars, sparks, guide ring, button ---------- */
+const hoppers = [], hopGreen = mat(0xa9cf3f, { roughness: 0.5 }), hopDark = mat(0x6d9427, { roughness: 0.5 }), hopTan = mat(0xd3bf6a);
+function limb(parent, from, to, r1, r2, m) { // a thin tapered rod between two points
+  const a = V(...from), b = V(...to), o = mesh(new THREE.CylinderGeometry(r2, r1, a.distanceTo(b), 8), m, parent, a.clone().add(b).multiplyScalar(0.5).toArray());
+  o.quaternion.setFromUnitVectors(V(0, 1, 0), b.sub(a).normalize());
+}
+const hopperHome = [V(-0.15, 0.03, 0.15), V(0.15, 0.03, 0.15), V(-0.15, 0.13, 0.12), V(0.15, 0.13, 0.12)];
+function fuse(group) { // joins a group's own meshes into one per material, so the headset has fewer things to draw
+  const parts = group.children.filter(o => o.isMesh);
+  for (const m of new Set(parts.map(o => o.material))) {
+    const same = parts.filter(o => o.material === m); if (same.length < 2) continue;
+    const joined = mergeGeometries(same.map(o => { o.updateMatrix(); return o.geometry.clone().applyMatrix4(o.matrix); }));
+    group.remove(...same); group.add(new THREE.Mesh(joined, m));
+  }
+}
+for (let i = 0; i < HOPPERS; i++) {
   const g = new THREE.Group(); root.add(g);
   const leaf = mesh(ball, mat(0x6fae5c), g, [0, -0.013, 0], [0.046, 0.002, 0.021]);
-  const parts = Array.from({ length: 13 }, (_, k) => { // a chain of overlapping balls, thinner at both ends, with a pale band
-    const r = 0.0095 * (k === 0 || k === 12 ? 0.7 : k === 1 || k === 11 ? 0.88 : 1);
-    return mesh(ball, k > 2 && k < 6 ? wormBand : wormSkin, g, [0, 0, 0], [r, r, r]);
+  const bug = new THREE.Group(); g.add(bug); bug.rotation.y = i % 2 ? Math.PI + 0.4 : -0.4; // +x is the front; it faces the owl and a little toward the player
+  mesh(ball, hopGreen, bug, [-0.008, 0, 0], [0.027, 0.0068, 0.0065], [0, 0, -0.1]); mesh(ball, hopDark, bug, [-0.012, 0.0045, 0], [0.027, 0.0042, 0.0058], [0, 0, -0.08]);
+  mesh(ball, hopGreen, bug, [0.015, 0.001, 0], [0.0085, 0.0085, 0.0075]); mesh(ball, hopGreen, bug, [0.0245, 0.0005, 0], [0.0062, 0.0088, 0.0062], [0, 0, 0.2]);
+  const feelers = [], legs = [];
+  [-1, 1].forEach(z => {
+    mesh(ball, black, bug, [0.0262, 0.0045, z * 0.0048], [0.0022, 0.003, 0.0017]);
+    const f = new THREE.Group(); f.position.set(0.027, 0.008, z * 0.002); bug.add(f); feelers.push(f); limb(f, [0, 0, 0], [0.017, 0.013, z * 0.007], 0.0007, 0.0004, hopTan);
+    const l = new THREE.Group(); l.position.set(0.002, -0.001, z * 0.007); bug.add(l); legs.push(l); // big jumping leg, hinged at the hip
+    limb(l, [0, 0, 0], [-0.021, 0.018, z * 0.0055], 0.0036, 0.0016, hopGreen); limb(l, [-0.021, 0.018, z * 0.0055], [-0.027, -0.011, z * 0.0075], 0.0013, 0.0009, hopDark); limb(l, [-0.027, -0.011, z * 0.0075], [-0.019, -0.0115, z * 0.0085], 0.0009, 0.0007, hopDark);
+    [[0.012, 0.018], [0.005, 0.001]].forEach(([x, foot]) => { limb(bug, [x, -0.003, z * 0.005], [foot + 0.002, 0.001, z * 0.0125], 0.0011, 0.0009, hopDark); limb(bug, [foot + 0.002, 0.001, z * 0.0125], [foot + 0.004, -0.0125, z * 0.015], 0.0009, 0.0006, hopDark); });
   });
-  worms.push({ g, leaf, parts, home: wormHome[i % 4], eaten: false, by: null });
+  [bug, ...legs].forEach(fuse);
+  hoppers.push({ g, leaf, bug, feelers, legs, home: hopperHome[i % 4], eaten: false, by: null });
 }
-function wiggle(b, i) { // livelier once it has been picked up
-  const t = clock * (b.by ? 9 : 3.5) + i * 2, bend = b.by ? 0.009 : 0.006; b.leaf.visible = !b.by;
-  b.parts.forEach((p, k) => p.position.set((k - 6) * 0.0056, Math.sin(k * 0.62 - t) * bend * 0.6, Math.cos(k * 0.55 - t) * bend));
+function fidget(b, i) { // twitches and does a little hop now and then; kicks gently once picked up
+  const t = clock + i * 1.3, up = Math.max(0, Math.sin((t % 3.2) / 0.35 * Math.PI)) * (t % 3.2 < 0.35 ? 1 : 0); b.leaf.visible = !b.by;
+  b.bug.position.y = b.by ? 0 : up * 0.014;
+  b.feelers.forEach((f, k) => { f.rotation.z = Math.sin(t * 5 + k * 1.7) * 0.18; f.rotation.y = Math.sin(t * 3.1 + k * 2.4) * 0.15; });
+  b.legs.forEach((l, k) => { l.rotation.z = b.by ? 0.2 + Math.sin(clock * 11 + k * Math.PI) * 0.22 : up * 0.35; });
 }
 const starShape = new THREE.Shape();
 for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 + Math.PI / 2, r = i % 2 ? 0.017 : 0.038; starShape[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
@@ -151,7 +174,7 @@ function burst(p, n, colors, speed = 0.35) {
   }
   sparks.instanceColor.needsUpdate = true;
 }
-const GOLD = [0xffd95a, 0xfff2b8, 0xf2a65a], PINK = [0xe88a8f, 0xf7b9ae];
+const GOLD = [0xffd95a, 0xfff2b8, 0xf2a65a], GREEN = [0xa9cf3f, 0xdff08a];
 const ring = mesh(new THREE.TorusGeometry(0.05, 0.003, 8, 40), new THREE.MeshBasicMaterial({ color: 0xffd95a, transparent: true, opacity: 0.8 }), root);
 const button = new THREE.Group(); root.add(button);
 mesh(ball, mat(0xf2a65a, { emissive: 0xd97a20, emissiveIntensity: 0.4, roughness: 0.35 }), button, [0, 0, 0], [0.032, 0.032, 0.032]);
@@ -258,7 +281,7 @@ function reset() {
   go('ready'); warm = perch = fed = caught = both = 0;
   egg.visible = true; egg.position.set(0, 0.045, 0); egg.scale.setScalar(1); eggTop.visible = true; eggTop.position.set(0, 0, 0); eggTop.rotation.set(0, 0, 0); eggBottom.scale.setScalar(1); crackDots.visible = true; crackDots.count = 0; shellMat.emissiveIntensity = 0;
   Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
-  worms.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
+  hoppers.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
   stars.forEach(s => root.remove(s.m)); stars = [];
   name = pick(NAMES_A) + ' ' + pick(NAMES_B);
 }
@@ -285,8 +308,8 @@ function update(dt) {
   both = raised(hands[0]) && raised(hands[1]) && state !== 'ready' ? both + dt : 0;
   if (both > 3) { reset(); return; }
 
-  worms.forEach((b, i) => {
-    const on = state === 'feed' && !b.eaten; b.g.visible = on; if (!on) return; wiggle(b, i);
+  hoppers.forEach((b, i) => {
+    const on = state === 'feed' && !b.eaten; b.g.visible = on; if (!on) return; fidget(b, i);
     if (!b.by) b.g.position.lerp(b.home.clone().add(V(0, Math.sin(clock * 2 + i * 2) * 0.006, 0)), 1 - Math.exp(-6 * dt));
   });
 
@@ -309,26 +332,26 @@ function update(dt) {
     if (T > 1) eggBottom.scale.setScalar(Math.max(0.001, 1 - (T - 1) * 1.6)); if (T > 1.7) egg.visible = false;
     if (T > 3.8) go('feed');
   } else if (state === 'feed') {
-    const holding = worms.some(b => b.by);
-    caption(touch ? 'Drag' : ctrl ? 'Grab' : 'Pinch', holding ? 'Bring the worm to the owl.' : touch ? 'Feeding time! Drag a worm to the owl.' : ctrl ? 'Feeding time! Reach for a worm, then squeeze and hold.' : 'Feeding time! Pinch a worm and hold on.', 1);
+    const holding = hoppers.some(b => b.by);
+    caption(touch ? 'Drag' : ctrl ? 'Grab' : 'Pinch', holding ? 'Bring the grasshopper to the owl.' : touch ? 'Feeding time! Drag a grasshopper to the owl.' : ctrl ? 'Feeding time! Reach for a grasshopper, then squeeze and hold.' : 'Feeding time! Pinch a grasshopper and hold on.', 1);
     const mouth = mouthAt();
     const aim = (h, p) => new THREE.Ray(h.origin, h.dir).distanceToPoint(p);
     for (const h of hs) { // forgiving: a fresh squeeze grabs nearby or whatever is pointed at; an early squeeze grabs on touch
-      if (!h.pinch || worms.some(b => b.by === h)) continue;
-      const free = worms.filter(b => !b.eaten && !b.by), nearest = by => free.toSorted((a, b) => by(h, a.g.position) - by(h, b.g.position))[0];
+      if (!h.pinch || hoppers.some(b => b.by === h)) continue;
+      const free = hoppers.filter(b => !b.eaten && !b.by), nearest = by => free.toSorted((a, b) => by(h, a.g.position) - by(h, b.g.position))[0];
       let b = nearest(gap); if (b && gap(h, b.g.position) >= (h.flat ? 0.05 : h.down ? GRAB_FRESH : GRAB_HELD)) b = null;
       if (!b && h.down && !h.flat) { b = nearest(aim); if (b && aim(h, b.g.position) >= GRAB_AIM) b = null; }
       if (b) { b.by = h; sfx.grab(); }
     }
-    for (const b of worms) if (b.by) {
+    for (const b of hoppers) if (b.by) {
       if (!b.by.active || !b.by.pinch) { b.by = null; }
       else b.g.position.lerp(b.by.pos, 1 - Math.exp(-25 * dt));
       if (b.g.position.distanceTo(mouth) < FEED_RADIUS || (b.by?.flat && gap(b.by, mouth) < 0.045)) {
-        b.eaten = true; b.by = null; fed++; O.chew = 0.7; O.hop = 1; O.sizeTo = 0.8 + 0.35 * fed / WORMS; O.growTo = 0.5 * fed / WORMS; burst(mouth, 12, PINK, 0.2); sfx.munch();
+        b.eaten = true; b.by = null; fed++; O.chew = 0.7; O.hop = 1; O.sizeTo = 0.8 + 0.35 * fed / HOPPERS; O.growTo = 0.5 * fed / HOPPERS; burst(mouth, 12, GREEN, 0.2); sfx.munch();
       }
     }
-    if (!holding) { const b = worms.find(b => !b.eaten); if (b) guide(b.g.position, 0.6); } else guide(mouth, 0.8);
-    if (fed >= WORMS) { go('grow'); setTimeout(sfx.hoot, 500); }
+    if (!holding) { const b = hoppers.find(b => !b.eaten); if (b) guide(b.g.position, 1); } else guide(mouth, 0.8);
+    if (fed >= HOPPERS) { go('grow'); setTimeout(sfx.hoot, 500); }
   } else if (state === 'grow') {
     caption('Look at those wings!', 'Your owl is ready to try flying.', 2);
     O.hop = Math.max(O.hop, 0.4); if (T > 2.8) go('perch');
@@ -356,8 +379,8 @@ function update(dt) {
     if (T < 6) { // victory loop stays on the far side of the nest, never behind or into the player
       caption('Well done!', 'Watch it fly!', 4);
       const a = T * 2.1; O.target.set(Math.sin(a) * 0.45, 0.22 + Math.sin(T * 1.5) * 0.1, -0.5 + Math.cos(a) * 0.35);
-      // Little fireworks high above the owl. Keep them off its body: a trail from there looks like droppings.
-      if (Math.floor(T / 0.4) > Math.floor((T - dt) / 0.4)) burst(V(rand(-0.4, 0.4), rand(0.52, 0.68), rand(-0.75, -0.35)), 14, GOLD, 0.22);
+      // Fireworks on the opposite side from the owl. Keep them off its body: a trail from there looks like droppings.
+      if (Math.floor(T / 0.35) > Math.floor((T - dt) / 0.35)) burst(V((O.pos.x > 0 ? -1 : 1) * rand(0.15, 0.4), rand(0.36, 0.52), rand(-0.6, -0.3)), 26, GOLD, 0.35);
     } else {
       O.target.set(0, 0, 0); if (T - dt < 6) setTimeout(sfx.hoot, 1200);
       caption('Meet ' + name + '!', !touch ? 'You reached, pinched, held and pointed: you know VR now. Pinch the orange ball for the next player.' : 'You raised an owl! Tap the orange ball to play again.', 4);
@@ -389,8 +412,8 @@ function animateOwl(dt) {
   });
   tufts.forEach(t => t.scale.setScalar(0.45 + O.grow * 0.75)); tail.scale.z = 0.02 + O.grow * 0.02;
   feet.forEach(f => { f.rotation.x = O.flying ? 0.9 : 0; });
-  // Head follows a held worm, otherwise the player
-  const held = worms.find(b => b.by), aim = (held ? held.g.position : headPos).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
+  // Head follows a held grasshopper, otherwise the player
+  const held = hoppers.find(b => b.by), aim = (held ? held.g.position : headPos).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
   const hy = clamp(Math.atan2(aim.x, aim.z), -1.2, 1.2), hp = clamp(-Math.atan2(aim.y, Math.hypot(aim.x, aim.z)), -0.5, 0.4), hk = 1 - Math.exp(-7 * dt);
   head.rotation.y += (hy - head.rotation.y) * hk; head.rotation.x += (hp - body.rotation.x * 0.7 - head.rotation.x) * hk;
   head.rotation.z = Math.sin(clock * 0.8) > 0.75 && !held ? THREE.MathUtils.lerp(head.rotation.z, 0.35, hk) : head.rotation.z * (1 - hk);
@@ -436,4 +459,4 @@ enter.onclick = async () => {
     await renderer.xr.setSession(s); ui.hidden = true; reset();
   } catch (e) { enter.disabled = false; note.textContent = 'The headset could not start: ' + e.message; }
 };
-window.__owl = { step, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, worms, btnPos, mouthAt, camera, V };
+window.__owl = { step, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, btnPos, mouthAt, camera, V };
