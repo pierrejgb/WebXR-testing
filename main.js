@@ -266,7 +266,7 @@ const sfx = {
 };
 
 /* ---------- Input: hands, controllers and mouse/touch all become the same thing ---------- */
-const hands = [0, 1, 2].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === 2, src: null, held: new Set(), last: V(), still: 0, petting: false }));
+const hands = [0, 1, 2].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === 2, src: null, held: new Set(), last: V(), still: 0, petting: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V() }));
 // `flat` = a mouse or a finger on a phone screen: it aims a ray instead of reaching into the room.
 const press = (H, b) => { if (!H.held.has(b)) { H.held.add(b); H.down = true; } H.pinch = true; };
 const release = (H, b) => { H.held.delete(b); H.pinch = H.held.size > 0; };
@@ -277,7 +277,7 @@ const dots = hands.map(() => mesh(ball, new THREE.MeshBasicMaterial({ color: 0xf
 const ctl = [0, 1].map(i => {
   const c = renderer.xr.getController(i), g = renderer.xr.getControllerGrip(i), h = renderer.xr.getHand(i); scene.add(c, g, h);
   const H = hands[i];
-  c.addEventListener('connected', e => { H.src = e.data; H.flat = e.data.targetRayMode === 'screen'; if (H.flat) handheld = true; });
+  c.addEventListener('connected', e => { H.src = e.data; H.flat = e.data.targetRayMode === 'screen'; if (H.flat) handheld = true; else if (e.data.targetRayMode === 'tracked-pointer') handheld = false; });
   c.addEventListener('disconnected', () => { H.src = null; H.flat = false; releaseAll(H); });
   // Beginners squeeze whichever button they find, so trigger and grip both count (A/B/X/Y are read in readInput).
   c.addEventListener('selectstart', () => press(H, 'trigger')); c.addEventListener('selectend', () => release(H, 'trigger'));
@@ -319,13 +319,17 @@ function readInput(dt) {
     M.pos.copy(M.origin).addScaledVector(M.dir, (0.08 - M.origin.z) / M.dir.z);
   }
   hands.forEach(h => { h.still = h.active && h.pos.distanceTo(h.last) < 0.25 * dt ? h.still + dt : 0; h.last.copy(h.pos); }); // seconds held (nearly) still
+  hands.forEach(h => {
+    h.hold = h.pinch ? h.hold + dt : 0; // seconds a button or pinch has been held
+    if (h.active && h.pos.distanceTo(h.anchor) < 0.002) h.park += dt; else { h.park = 0; h.anchor.copy(h.pos); } // seconds without any hand tremor: a controller lying on a table
+  });
   hands.forEach((h, i) => { dots[i].visible = h.active && !h.flat; dots[i].position.copy(h.pos); });
 }
 const gap = (h, p) => h.flat ? new THREE.Ray(h.origin, h.dir).distanceToPoint(p) : h.pos.distanceTo(p);
 const live = () => hands.filter(h => h.active);
 
 /* ---------- Game flow ---------- */
-let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, buddy = null, idle = 0, cooed = 0, name = '', fails = 0;
+let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, buddy = null, sat = 0, satY = 0, armed = false, idle = 0, cooed = 0, name = '', fails = 0;
 const go = s => { state = s; T = 0; };
 const seek = { round: 0, phase: 'grow', t: 0, look: 0, held: 0, hoot: 0, trail: null };
 const seekTo = phase => { seek.phase = phase; seek.t = seek.look = seek.held = seek.hoot = 0; seek.trail = null; };
@@ -334,7 +338,7 @@ function reset() {
   endSeek(); trees.forEach(t => { t.size = 0; }); seek.round = 0; seekTo('grow'); panel.position.copy(panelHome);
   go('ready'); warm = perch = fed = caught = both = 0;
   egg.visible = true; egg.position.set(0, 0.045, 0); egg.scale.setScalar(1); eggTop.visible = true; eggTop.position.set(0, 0, 0); eggTop.rotation.set(0, 0, 0); eggBottom.scale.setScalar(1); crackDots.visible = true; crackDots.count = 0; shellMat.emissiveIntensity = 0;
-  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0 }); buddy = null; idle = 0; O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
+  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0 }); buddy = null; idle = 0; hands.forEach(h => { h.fresh = true; h.wait = 0; }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
   hoppers.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
   stars.forEach(s => root.remove(s.m)); stars = [];
   name = pick(NAMES_A) + ' ' + pick(NAMES_B);
@@ -441,7 +445,9 @@ function update(dt) {
       if (T - dt < 6) setTimeout(() => sfx.hoot(), 1200);
       const pal = freePlay(dt, hs), first = name.split(' ')[0];
       if (pal === 'pet') caption(first + ' likes that!', 'Gently does it.', 5);
-      else if (pal === 'perch') caption(first + ' likes you!', touch ? 'Let go to send it back to the nest.' : 'Try petting it with your other hand.', 5);
+      else if (pal === 'perch') caption(first + ' likes you!', touch ? 'Let go to send it back to the nest.'
+        : hs.length < 2 ? (ctrl ? 'Squeeze the trigger' : 'Pinch') + ' to send it home. Then reach out and pet it.'
+        : sat < 6 ? 'Try petting it with your other hand.' : (ctrl ? 'Squeeze the trigger' : 'Pinch') + ' or lower your hand to send it home.', 5);
       else if (T < 13) caption('Meet ' + name + '!', touch ? 'You raised an owl!' : 'You reached, held, pointed and looked around: you know VR now!', 5);
       else caption('Stay and play', touch ? 'Stroke the owl, or press and hold in open space. Tap the orange ball to start over.' : 'Pet your owl or hold out a hand. Pinch the orange ball to start over.', 5);
       button.visible = true; button.position.copy(btnPos); button.scale.setScalar(pulse); if (!O.petTo && !buddy && T > 13) guide(btnPos, 0.9);
@@ -505,13 +511,28 @@ function freePlay(dt, hs) {
   for (const h of hands) {
     if (!h.active || h === buddy || (h.flat && !h.pinch)) h.petting = false;
     else if (h.flat) h.petting = h.petting || (h.down && near(h) < 0.1);
-    else h.petting = near(h) < (h.petting ? 0.21 : 0.16) && !O.flying;
+    else h.petting = near(h) < (h.petting ? 0.21 : 0.16) && !O.flying && h.wait < 2;
   }
   const petter = hs.find(h => h.petting);
-  // Perching: hands that are moving are probably reaching for the owl or the ball, so only a still hand calls it over.
-  const offered = h => h.active && !h.petting && h.pos.distanceTo(headPos) > 0.22 && gap(h, btnPos) > 0.13 && (h.flat ? h.pinch : h.pos.y > headPos.y - 0.58);
-  if (buddy && !offered(buddy)) buddy = null;
-  if (!buddy && !petter) buddy = hs.find(h => offered(h) && (h.flat || h.still > 0.4)) ?? null;
+  // Perching: a raised hand keeps the owl. To call it, the hand must also be held still, away from the nest (or it is probably reaching to pet).
+  const offered = h => h.active && !h.petting && h.pos.distanceTo(headPos) > (h === buddy ? 0.14 : 0.22) && gap(h, btnPos) > 0.13 && (h.flat ? h.pinch : h.pos.y > headPos.y - 0.58);
+  const calls = h => offered(h) && (h.flat || (h.fresh && h.wait === 0 && h.still > 0.4 && h.park < 3 && h.pos.y > headPos.y - 0.5 && near(h) > 0.22));
+  // Going home: lower the hand, or squeeze anything. A seated lap can be as high as a held-out hand, so lowering is measured from where the owl landed.
+  if (buddy) {
+    const b = buddy;
+    if (O.pos.distanceTo(b.pos) < 0.1) { if (!sat) satY = b.pos.y; sat += dt; }
+    if (sat && !b.pinch) armed = true; // a button held since before the landing doesn't count
+    const squeezed = armed && sat > 0.8 && b.hold > (isController(b) ? 0 : 0.4); // bare hands often pinch for a moment by accident
+    const lowered = sat && b.pos.y < Math.min(satY - 0.15, headPos.y - 0.35);
+    if (!b.flat && (squeezed || lowered || b.park > 8)) { buddy = null; b.wait = 3; b.fresh = false; }
+    else if (!offered(b)) buddy = null; // e.g. hand tracking lost for a moment: it may come straight back
+  }
+  // After sending the owl home, a hand has to move somewhere new before it calls the owl again, so a resting hand doesn't.
+  for (const h of hands) {
+    h.wait = Math.max(0, h.wait - dt);
+    if (h.wait > 2) h.spot.copy(h.pos); else if (!h.fresh && h.active && h.pos.distanceTo(h.spot) > 0.15) h.fresh = true;
+  }
+  if (!buddy && !petter) { buddy = hs.find(calls) ?? null; sat = 0; armed = false; }
   if (buddy) O.target.copy(buddy.pos).add(V(0, 0.022, 0)); else if (!petter || hadBuddy) O.target.set(0, 0, 0);
   const landed = buddy && O.pos.distanceTo(buddy.pos) < 0.1;
   O.petTo = petter ? 1 : 0; idle = petter || buddy ? 0 : idle + dt;

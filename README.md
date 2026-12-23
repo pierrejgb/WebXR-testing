@@ -18,6 +18,8 @@ victory flight, then free play (the owl can be petted and lands on a held-out ha
 Staff shortcut: raise both hands to eye level and pinch (or hold both triggers) for 3 seconds
 to restart.
 
-Status: tested on a Quest 3 with a 7-year-old through the grasshopper version (2026-12-23).
-Hide-and-seek and free play have only been tested in a headset simulator so far. AR on Android
-phones has not been tried on a real phone.
+In free play, squeezing any button, pinching for a moment, or lowering the hand sends the owl back to the nest.
+
+Status: the whole game was tested on a Quest 3 by an adult and a 7-year-old (2026-12-23). Sending the
+owl home from a hand, and petting it with only one controller, were added after that test and have only
+been tried in a headset simulator. AR on Android phones has not been tried on a real phone.
