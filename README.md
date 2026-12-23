@@ -24,6 +24,11 @@ Dressing up: after the ending a branch grows beside the nest with a party hat, a
 and a scarf. Pick one up and bring it to the owl. It wears one hat at a time, plus the scarf. Lift one off to
 take it away. Everything goes back when the game restarts.
 
+In the nest the owl keeps facing the same way, so players can walk around it. Its head follows them as far as it
+can turn. Any squeeze, pinch or tap, or petting it, makes it turn to face the player.
+
+The Play again button on the right of the stump starts a new egg: poke it, or point at it and squeeze or pinch.
+
 Owl colors: each new egg gets the next color in a shuffled order, and the egg's spots hint at it. The
 list is `OWL_COLORS` at the top of `main.js`.
 
@@ -33,6 +38,7 @@ aiming and pinching. AR on Android phones works in Chrome but is not a priority.
 
 Status (2026-12-23):
 - Tested on a Quest 3 by an adult and a 7-year-old: the whole game with the earlier owl.
+- Tested by an adult: the new owl with the hats and scarf.
 - Tried on an Android phone in Chrome: works.
-- Only tested in a headset simulator: the new owl and its colors, the hats and scarf, sending the owl home from a hand,
+- Only tested in a headset simulator: the owl holding still in the nest, the Play again button, sending the owl home from a hand,
   petting with one controller, and the Galaxy XR input handling. It has not been tried on a Galaxy XR.
