@@ -4,6 +4,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 /* ---------- Settings that are safe to tweak ---------- */
 const HOPPERS = 3, STARS = 5, WARM_SECONDS = 5, PERCH_SECONDS = 4;
 const HIDES = 3, FOUND_PERCH_SECONDS = 2.5, HINT_SECONDS = 6; // hide-and-seek: rounds, time on the hand after each find, wait before sparkles show the way
+const STARS_AGAIN = 8, HIDES_AGAIN = 5; // the same two games when they are chosen from the Menu book
 const FETCHES = 2; // how many times the owl brings the toy mouse before it earns its graduation cap
 const REACH_NEAR = 0.44, REACH_FAR = 0.55; // meters from the player to the nest: short or seated players, tall standing players
 const GRAB_FRESH = 0.16, GRAB_HELD = 0.08, GRAB_AIM = 0.07, FEED_RADIUS = 0.08; // how forgiving grasshopper grabbing and feeding are
@@ -93,23 +94,33 @@ const eggPoint = (th, ph, k = 1) => { // th from top
   const r = R * Math.sin(th) * (1 - 0.13 * Math.cos(th)) * k;
   return V(r * Math.cos(ph), R * 1.3 * Math.cos(th) * k, r * Math.sin(ph));
 };
+const eggOut = (th, ph) => { const e = eggPoint(th, ph); return eggPoint(th + 0.01, ph).sub(e).cross(eggPoint(th, ph + 0.01).sub(e)).normalize().negate(); }; // which way the shell faces there
 const zig = ph => 1.35 + 0.13 * Math.asin(Math.sin(ph * 9)) / 1.57;
 function shell(top) {
-  const g = new THREE.BufferGeometry(), p = [], ix = [], W = 72, H = 18;
+  const g = new THREE.BufferGeometry(), p = [], n = [], ix = [], W = 72, H = 18;
   for (let j = 0; j <= H; j++) for (let i = 0; i <= W; i++) {
     const ph = i / W * Math.PI * 2, z = zig(ph), th = top ? z * j / H : z + (Math.PI - z) * j / H;
-    p.push(...eggPoint(th, ph));
+    p.push(...eggPoint(th, ph)); n.push(...(th < 0.02 ? [0, 1, 0] : th > 3.12 ? [0, -1, 0] : eggOut(th, ph)));
     if (i < W && j < H) { const a = j * (W + 1) + i, b = a + W + 1; ix.push(a, a + 1, b, b, a + 1, b + 1); }
   }
-  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.computeVertexNormals();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); g.setIndex(ix);
   return new THREE.Mesh(g, shellMat);
 }
 const eggTop = shell(true), eggBottom = shell(false); egg.add(eggTop, eggBottom);
 const spotMat = recolored(0x8fa7c9);
-const spots = new THREE.Group(); eggTop.add(spots);
-[[0.55, 1.2], [0.9, 2.2], [0.8, 0.3], [1.05, 1.5], [0.7, 3.6], [1, 4.8], [0.6, 5.5]].forEach(([t, p]) => {
-  const q = eggPoint(t, p); const s = mesh(ball, spotMat, spots, q.toArray(), [0.008, 0.008, 0.002]); s.lookAt(q.clone().multiplyScalar(2));
-});
+{ // The spots are cut from the shell's own curve, a hair above it, so they look painted on
+  const p = [], n = [], ix = [], RINGS = 5, AROUND = 28;
+  [[0.55, 1.2, 8], [0.9, 2.2, 7.4], [0.8, 0.3, 8.4], [1.05, 1.5, 7], [0.7, 3.6, 8], [1, 4.8, 8.6], [0.6, 5.5, 7.2]].forEach(([th, ph, mm], k) => {
+    const q = eggPoint(th, ph), out = eggOut(th, ph), a = V(0, 1, 0).cross(out).normalize(), b = out.clone().cross(a), first = p.length / 3;
+    for (let j = 0; j <= RINGS; j++) for (let i = 0; i < AROUND; i++) {
+      const t = i / AROUND * Math.PI * 2, r = mm / 1000 * j / RINGS * (1 + 0.05 * Math.sin(2 * t + k * 2) + 0.018 * Math.sin(3 * t + k)), c = q.clone().addScaledVector(a, Math.cos(t) * r).addScaledVector(b, Math.sin(t) * r); // not quite round, like a real egg's
+      const T = Math.acos(clamp(c.y / (R * 1.3), -1, 1)), P = Math.atan2(c.z, c.x), up = eggOut(T, P);
+      p.push(...eggPoint(T, P).addScaledVector(up, 0.00016)); n.push(...up);
+      if (j) { const w = first + (j - 1) * AROUND, v = first + j * AROUND, i2 = (i + 1) % AROUND; ix.push(w + i, v + i, v + i2, w + i, v + i2, w + i2); }
+    }
+  });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); g.setIndex(ix); eggTop.add(new THREE.Mesh(g, spotMat));
+}
 const crackPts = [];
 for (let i = 0; i <= 144; i++) { const ph = Math.PI / 2 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) / 72 * Math.PI; crackPts.push({ ph, p: eggPoint(zig(ph), ph, 1.012) }); }
 const crackDots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.0022, 6, 5), new THREE.MeshBasicMaterial({ color: 0x5b3a22 }), crackPts.length);
@@ -234,7 +245,7 @@ function dressOwl(hexes) {
 /* ---------- Whose egg is this? ---------- */
 // Every owl has a code in the page's address, such as ?owl=K7RFX. It stands for the owl's color, name and favorite hat, so the same address always
 // brings back the same owl. Nothing is saved anywhere. The code leaves out vowels and look-alikes such as 0 and O, so it can be written down.
-const FAVORITES = ['party hat', 'top hat', 'flower crown']; // hats that can be an owl's favorite. Add new ones at the end (8 at most).
+const FAVORITES = ['party hat', 'top hat', 'flower crown', 'wizard hat', 'chef\'s hat']; // hats that can be an owl's favorite. Add new ones at the end (8 at most).
 const LETTERS = '23456789BCDFGHJKLMNPQRSTVWXZ', ROOM = 2 ** 24, MIX = 10368889, UNMIX = 11764425, SHIFT = 7654321; // mixed up, so owls with similar codes are nothing alike
 const who = { code: '', color: 0, hat: 0, first: 0, last: 0 }, met = new Map(); // met: the owls raised since the page was opened, as code -> name
 let returning = false; // true when somebody came back with an owl's address
@@ -312,38 +323,33 @@ function burst(p, n, colors, speed = 0.35) {
 }
 const GOLD = [0xffd95a, 0xfff2b8, 0xf2a65a], GREEN = [0xa9cf3f, 0xdff08a], PINK = [0xff9db5, 0xffd0dc];
 const ring = mesh(new THREE.TorusGeometry(0.05, 0.003, 8, 40), new THREE.MeshBasicMaterial({ color: 0xffd95a, transparent: true, opacity: 0.8 }), root);
-// Buttons: poke one, squeeze or pinch while touching or pointing at it, or tap it on a screen
-const btnPos = V(0.235, 0.045, 0.1), eggPos = V(0.235, -0.025, 0.138), moonPos = V(-0.31, 0.315, 0.06), BTN = { w: 0.14, h: 0.056, front: 0.016 };
-function makeButton(label, color, glow, p, ink = '#232843', moon = false) {
-  const g = new THREE.Group(), cap = new THREE.Group(), face = mat(color, { roughness: 0.55, emissive: glow, emissiveIntensity: 0 }); root.add(g); g.add(cap); g.visible = false;
-  g.position.copy(p); g.rotation.set(p === moonPos ? -0.2 : -0.5, p.x < 0 ? 0.35 : -0.2, 0, 'YXZ');
-  const pill = (w, h) => { const q = new THREE.Shape(), r = h / 2, x = w / 2 - r; q.absarc(x, 0, r, -Math.PI / 2, Math.PI / 2); q.absarc(-x, 0, r, Math.PI / 2, Math.PI * 1.5); return q; };
-  const block = (w, h, depth) => new THREE.ExtrudeGeometry(pill(w - 0.004, h - 0.004), { depth: depth - 0.004, bevelSize: 0.002, bevelThickness: 0.002, bevelSegments: 3, curveSegments: 16 }).translate(0, 0, 0.002);
-  mesh(block(BTN.w + 0.012, BTN.h + 0.012, 0.008), mat(0x2b3152), g, [0, 0, -0.004]); mesh(block(BTN.w, BTN.h, BTN.front), face, cap);
-  const c = document.createElement('canvas'); c.width = 560; c.height = 224; const x = c.getContext('2d'); x.fillStyle = ink; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${moon ? 74 : label.length > 10 ? 78 : 92}px system-ui, sans-serif`; x.fillText(label, moon ? 318 : 280, 116, moon ? 390 : 500);
-  if (moon) { x.beginPath(); x.arc(82, 112, 38, 0.75, 5.1); x.arc(100, 98, 33, 4.72, 1.12, true); x.fill(); } // a crescent
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; mesh(new THREE.PlaneGeometry(BTN.w, BTN.h), new THREE.MeshBasicMaterial({ map: t, transparent: true }), cap, [0, 0, BTN.front + 0.0006]);
-  return { g, cap, face, size: 0, out: 0, wait: 0, going: 0, ahead: new Set() }; // going: seconds left of moving down after a press; ahead: hands that are in front of it, ready to poke
+// Buttons: poke one, squeeze or pinch while touching or pointing at it, or tap it on a screen.
+// w, h: size; front: how far it stands out; slop: how much room around it counts too; dip: how far it moves when pressed; rivals: buttons right next to it
+function button(g, cap, w, h, front, { slop = 0.012, dip = 0.01, deep = 0.06, glow = () => {} } = {}) {
+  const b = { g, cap, w, h, front, slop, dip, deep, glow, lit: 0, hot: false, out: 0, wait: 0, going: 0, ahead: new Map() }; b.rivals = [b]; return b; // going: seconds left of moving down after a press; ahead: hands that are in front of it, ready to poke
 }
-// "Keep playing" takes the place of "Play again", so pressing twice by accident never restarts the game.
-const again = makeButton('Play again', 0xffd37a, 0xffb84a, btnPos), stay = makeButton('Keep playing', 0x7fdcae, 0x3fbf86, btnPos), newEgg = makeButton('New egg', 0xffd37a, 0xffb84a, eggPos);
-const dusky = makeButton('Night hunt', 0x3d4c96, 0x7f97ff, moonPos, '#fff3cf', true), leave = makeButton('All done', 0x3d4c96, 0x7f97ff, moonPos, '#fff3cf'), buttons = [again, stay, newEgg, dusky, leave]; // "All done" ends a hunt early
-let asking = 0; // seconds left to answer "Start over?"
-const ask = seconds => { asking = seconds; [again, stay, newEgg].forEach(b => { b.ahead.clear(); b.wait = 0.7; b.going = 0; b.size = 0.75; }); };
-function animateButtons(dt) {
-  buttons.forEach(b => {
-    b.size += (1 - b.size) * (1 - Math.exp(-12 * dt)); b.out = b === leave ? (hunt.phase === 'dawn' ? 0 : Math.min(hunt.size, 1 - branchSize)) : branchSize;
-    b.g.visible = b.out > 0.02 && (b === leave || (b === stay || b === newEgg) === !!asking); b.g.scale.setScalar(Math.max(0.001, b.out * b.size));
-  });
+const rounded = (w, h, r) => { const q = new THREE.Shape(), x = w / 2 - r, y = h / 2 - r; q.absarc(x, -y, r, -Math.PI / 2, 0); q.absarc(x, y, r, 0, Math.PI / 2); q.absarc(-x, y, r, Math.PI / 2, Math.PI); q.absarc(-x, -y, r, Math.PI, Math.PI * 1.5); return q; };
+const slab = (w, h, depth, r, soft = 0.002) => new THREE.ExtrudeGeometry(rounded(w - soft * 2, h - soft * 2, r - soft), { depth: depth - soft * 2, bevelSize: soft, bevelThickness: soft, bevelSegments: 3, curveSegments: 12 }).translate(0, 0, soft);
+function sheet(w, h, parent, p, wide = 512) { // a flat picture that can be drawn again: draw(x => ...) gets a canvas that is `wide` pixels across
+  const c = document.createElement('canvas'); c.width = wide; c.height = Math.round(wide * h / w); const x = c.getContext('2d'), t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const m = mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true }), parent, p); return { m, draw: f => { x.clearRect(0, 0, c.width, c.height); x.save(); f(x, c.width, c.height); x.restore(); t.needsUpdate = true; } };
 }
+const FONT = 'system-ui, sans-serif', leavePos = V(-0.31, 0.315, 0.06);
+const leave = (() => { // "All done" ends a night hunt early
+  const g = new THREE.Group(), cap = new THREE.Group(), face = mat(0x3d4c96, { roughness: 0.55, emissive: 0x7f97ff, emissiveIntensity: 0 }); root.add(g); g.add(cap); g.visible = false; g.position.copy(leavePos); g.rotation.set(-0.2, 0.35, 0, 'YXZ');
+  mesh(slab(0.152, 0.068, 0.008, 0.034), mat(0x2b3152), g, [0, 0, -0.004]); mesh(slab(0.14, 0.056, 0.016, 0.028), face, cap);
+  sheet(0.14, 0.056, cap, [0, 0, 0.0166], 560).draw(x => { x.fillStyle = '#fff3cf'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '700 92px ' + FONT; x.fillText('All done', 280, 116, 500); });
+  return button(g, cap, 0.14, 0.056, 0.016, { glow: k => { face.emissiveIntensity = k; } });
+})();
+function animateLeave() { leave.out = hunt.phase === 'dawn' ? 0 : Math.min(hunt.size, 1 - Math.max(sizes.dress, sizes.fetch)); leave.g.visible = leave.out > 0.02; leave.g.scale.setScalar(Math.max(0.001, leave.out)); }
 
-/* ---------- Dressing up: hats and a scarf on a little branch, for free play after the ending ---------- */
+/* ---------- Dressing up: hats and a scarf on two branches, for free play after the ending ---------- */
 // Each one is modeled where the owl wears it: hats around the top of the head (between the ear tufts), the scarf around the neck.
-const hats = [], coral = mat(0xe8604c), butter = mat(0xffd978), mint = mat(0x58c4ae), ink = mat(0x2b2a3a, { roughness: 0.6 }), cloth = mat(0xfff1da), leaf = mat(0x6fae5c), petal = mat(0xf59ab5), gown = mat(0x1f6b4c), tweed = mat(0xc39a66), tweedDark = mat(0x8f6a43);
+const hats = [], coral = mat(0xe8604c), butter = mat(0xffd978), mint = mat(0x58c4ae), ink = mat(0x2b2a3a, { roughness: 0.6 }), cloth = mat(0xfff1da), leaf = mat(0x6fae5c), petal = mat(0xf59ab5), gown = mat(0x1f6b4c), tweed = mat(0xc39a66), tweedDark = mat(0x8f6a43), wizard = mat(0x4b3fa6), linen = mat(0xfffbf2), gold = mat(0xffc23d, { roughness: 0.3, emissive: 0x8a5200, emissiveIntensity: 0.35 });
 const bead = new THREE.SphereGeometry(1, 12, 9), dot = new THREE.SphereGeometry(1, 8, 6), leaves = new THREE.SphereGeometry(1, 22, 15), HAT_SCALE = 1.4; // the grown owl's size, so nothing changes size when it is put on
-function addHat(title, slot, spot, turn, home, make, prize = null) { // slot: 'head' or 'neck'; home: its place on the branch; prize: what the sign says about a hat the owl has to earn
+function addHat(title, slot, spot, turn, home, make, { prize = null, cheer = null } = {}) { // slot: 'head' or 'neck'; home: its place on the branches; prize: what the sign says about a hat the owl has to earn; cheer: said when it is put on
   const g = new THREE.Group(); make(g); fuse(g); g.visible = false; root.add(g);
-  hats.push({ g, title, slot, spot: V(...spot), turn: new THREE.Euler(...turn), home: V(...home), by: null, worn: false, away: true, prize, got: !prize });
+  hats.push({ g, title, slot, spot: V(...spot), turn: new THREE.Euler(...turn), home: V(...home), by: null, worn: false, away: true, prize, cheer, got: !prize, isNew: false });
 }
 addHat('party hat', 'head', [0, 0.0585, 0.001], [-0.08, 0, 0.1], [-0.185, 0.0, 0.135], g => {
   for (let i = 0; i < 5; i++) mesh(new THREE.CylinderGeometry(0.0172 * (1 - (i + 1) / 5.4), 0.0172 * (1 - i / 5.4), 0.0082, 24), i % 2 ? butter : mint, g, [0, 0.0041 + i * 0.0082, 0]);
@@ -370,35 +376,58 @@ addHat('scarf', 'neck', [0, 0.0875, 0.001], [0.1, 0, 0], [-0.25, 0.212, -0.01], 
     const d = 0.008 + i * 0.0072; mesh(bead, (i + n) % 2 ? coral : cloth, g, [x - Math.sin(lean) * d, -d, 0.0475 - i * i * 0.00022 + (i ? 0.0012 : 0)], [0.0072, 0.0052, 0.003], [0, 0.3 * (n ? 1 : 0.4), -lean]); } });
 });
 // Hats the owl earns. They are never its favorite, because they aren't there from the start.
-addHat('graduation cap', 'head', [0, 0.056, -0.001], [-0.12, 0, 0.07], [0.285, 0.272, -0.03], g => {
+addHat('graduation cap', 'head', [0, 0.056, -0.001], [-0.12, 0, 0.07], [0.345, 0.135, 0.045], g => {
   mesh(new THREE.CylinderGeometry(0.0195, 0.0215, 0.012, 28), gown, g, [0, 0.005, 0]); mesh(new THREE.CylinderGeometry(0.0219, 0.0219, 0.003, 28), butter, g, [0, 0.0008, 0]);
   mesh(new THREE.BoxGeometry(0.052, 0.0026, 0.052), gown, g, [0, 0.0122, 0], [1, 1, 1], [0, Math.PI / 4, 0]); mesh(bead, butter, g, [0, 0.0142, 0], [0.0032, 0.0018, 0.0032]);
   limb(g, [0, 0.0145, 0], [0.0165, 0.0142, 0.0185], 0.001, 0.001, butter); limb(g, [0.0165, 0.0142, 0.0185], [0.0172, 0.001, 0.0198], 0.001, 0.001, butter); // the tassel
   mesh(bead, butter, g, [0.0172, 0.0005, 0.0198], [0.0025, 0.0025, 0.0025]); mesh(new THREE.CylinderGeometry(0.0018, 0.0039, 0.0115, 10), butter, g, [0.0172, -0.0062, 0.0198]);
-}, { won: n => n + ' finished fetch school! Try on the graduation cap.', on: n => ['So smart!', n + ' is top of the class.'] });
+}, { prize: { won: n => n + ' finished fetch school and earned a graduation cap!', on: n => ['So smart!', n + ' is top of the class.'] } });
 addHat('detective hat', 'head', [0, 0.0535, -0.001], [-0.1, 0, -0.06], [-0.345, 0.098, 0.06], g => {
   const dome = (i, m) => mesh(new THREE.SphereGeometry(1, 6, 10, i * Math.PI / 4, Math.PI / 4, 0, Math.PI / 2), m, g, [0, 0.001, 0], [0.0255, 0.0245, 0.027]);
   for (let i = 0; i < 8; i++) dome(i, i % 2 ? tweed : tweedDark);
   mesh(new THREE.CylinderGeometry(0.0262, 0.0262, 0.0036, 32), tweedDark, g, [0, 0.0018, 0], [1, 1, 1.055]);
   [1, -1].forEach(s => { mesh(leaves, tweed, g, [0, 0.0006, s * 0.0275], [0.0195, 0.0021, 0.0165], [s * 0.2, 0, 0]); mesh(leaves, tweedDark, g, [s * 0.0215, 0.0135, 0], [0.0042, 0.0125, 0.0125], [0, 0, s * 0.5]); }); // a brim in front and behind, and ear flaps
   [1, -1].forEach(s => { mesh(bead, coral, g, [s * 0.0062, 0.0262, 0.0005], [0.0062, 0.0028, 0.0036], [0, 0, s * 0.35]); limb(g, [s * 0.002, 0.0262, 0.001], [s * 0.0065, 0.0228, 0.0085], 0.0013, 0.0017, coral); }); mesh(bead, coral, g, [0, 0.0262, 0.0008], [0.0027, 0.0027, 0.0027]);
-}, { won: n => n + ' is a master hunter! Try on the detective hat.', on: n => ['Case closed!', 'No moth can hide from ' + n + '.'] });
-let news = null; // the hat that was just earned, until the sign has said so
-function earn(title) { const hat = hats.find(x => x.title === title); if (!hat.got) { hat.got = true; news = { hat, t: 0 }; } }
-const branch = new THREE.Group(); branch.visible = false; root.add(branch); let branchSize = 0;
+}, { prize: { won: n => n + ' is a master hunter and earned a detective hat!', on: n => ['Case closed!', 'No moth can hide from ' + n + '.'] } });
+function taper(points, radii, m, parent, around = 26) { // a bent cone: a tube along a path that gets thinner
+  const path = new THREE.CatmullRomCurve3(points.map(p => V(...p))), n = 22, g = new THREE.TubeGeometry(path, n, 1, around), p = g.attributes.position, c = V(), v = V();
+  for (let i = 0; i < p.count; i++) { const t = Math.floor(i / (around + 1)) / n, at = t * (radii.length - 1), k = Math.min(radii.length - 2, Math.floor(at)); path.getPointAt(t, c); v.fromBufferAttribute(p, i).sub(c).multiplyScalar(radii[k] + (radii[k + 1] - radii[k]) * (at - k)).add(c); p.setXYZ(i, v.x, v.y, v.z); }
+  g.computeVertexNormals(); return mesh(g, m, parent);
+}
+const spark = (() => { const q = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, r = i % 2 ? 0.45 : 1; q[i ? 'lineTo' : 'moveTo'](Math.sin(a) * r, Math.cos(a) * r); } return new THREE.ShapeGeometry(q); })();
+addHat('wizard hat', 'head', [0, 0.0565, -0.001], [-0.12, 0, -0.06], [0.25, 0.2, -0.015], g => {
+  mesh(leaves, wizard, g, [0, 0.0008, 0], [0.0285, 0.0024, 0.0285]); taper([[0, 0, 0], [0.0005, 0.017, 0], [0.002, 0.033, -0.001], [0.0085, 0.0465, -0.002], [0.0195, 0.0515, -0.002]], [0.0185, 0.0138, 0.0092, 0.0055, 0.0012], wizard, g);
+  mesh(new THREE.CylinderGeometry(0.0179, 0.0189, 0.0052, 30, 1, true), butter, g, [0, 0.0042, 0]); mesh(bead, butter, g, [0.0195, 0.0515, -0.002], [0.0032, 0.0032, 0.0032]);
+  [[0.25, 0.0135, 0.0158, 0.0046], [-0.62, 0.0205, 0.0138, 0.0034], [0.95, 0.024, 0.0126, 0.0031], [0.02, 0.0285, 0.0115, 0.0037], [2.4, 0.016, 0.0151, 0.0042], [3.6, 0.0255, 0.0121, 0.0036], [-1.75, 0.013, 0.0159, 0.004]].forEach(([a, y, r, big]) => mesh(spark, butter, g, [Math.sin(a) * r + 0.0006, y, Math.cos(a) * r], [big, big, big], [-0.28 * Math.cos(a), a, a * 1.7]).rotation.order = 'YXZ');
+}, { cheer: 'Abracadabra!' });
+addHat('chef\'s hat', 'head', [0, 0.056, -0.001], [-0.1, 0, 0.08], [0.275, 0.05, 0.09], g => {
+  mesh(new THREE.CylinderGeometry(0.0184, 0.0174, 0.0175, 30), linen, g, [0, 0.0085, 0]); mesh(new THREE.TorusGeometry(0.0176, 0.0011, 8, 34), linen, g, [0, 0.0008, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2 + 0.2; mesh(leaves, linen, g, [Math.cos(a) * 0.0158, 0.0242, Math.sin(a) * 0.0158], [0.0092, 0.0088, 0.0092]); }
+  mesh(leaves, linen, g, [0, 0.0265, 0], [0.0205, 0.0098, 0.0205]);
+}, { cheer: 'Order up!' });
+addHat('crown', 'head', [0, 0.0565, -0.001], [-0.1, 0, 0.05], [0.195, 0.135, 0.06], g => {
+  mesh(leaves, coral, g, [0, 0.0065, 0], [0.0172, 0.0115, 0.0172]); mesh(new THREE.CylinderGeometry(0.0205, 0.0192, 0.0078, 36, 1, true), gold, g, [0, 0.0039, 0]); mesh(new THREE.CylinderGeometry(0.0188, 0.0178, 0.0078, 36, 1, true).scale(-1, 1, 1), gold, g, [0, 0.0039, 0]);
+  [0.0003, 0.0078].forEach((y, i) => mesh(new THREE.TorusGeometry(i ? 0.0197 : 0.0186, 0.0011, 8, 40), gold, g, [0, y, 0], [1, 1, 1], [Math.PI / 2, 0, 0]));
+  for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2, x = Math.sin(a), z = Math.cos(a); mesh(new THREE.ConeGeometry(0.0062, 0.0135, 4), gold, g, [x * 0.0205, 0.0143, z * 0.0205], [1, 1, 0.34], [0.12, a, 0]).rotation.order = 'YXZ'; mesh(bead, gold, g, [x * 0.0214, 0.0218, z * 0.0214], [0.0024, 0.0024, 0.0024]); mesh(bead, [coral, mint, petal][i % 3], g, [x * 0.0203, 0.0042, z * 0.0203], [0.0026, 0.0026, 0.0026]); }
+}, { prize: { won: n => n + ' has every stamp in the book and earned a crown!', on: n => ['All hail ' + n + '!', 'Every stamp in the book. What a royal owl!'] } });
+let news = []; // hats that were just earned, until the sign has said so
+function earn(title) { const hat = hats.find(x => x.title === title); if (!hat.got) { hat.got = hat.isNew = true; news.push({ hat, t: 0 }); } }
+// Branches grow out of the stump for the activity that needs them, so only one thing is out at a time.
+const sizes = { dress: 0, fetch: 0 }, boughs = [], bough = (id, ...base) => { const g = new THREE.Group(); g.visible = false; root.add(g); boughs.push({ g, id, base: V(...base) }); return g; };
 {
-  const wood = mat(0x7a553f), path = [[-0.12, -0.12, 0.05], [-0.19, -0.055, 0.07], [-0.235, 0.04, 0.045], [-0.245, 0.13, 0.01], [-0.25, 0.212, -0.01]];
-  path.slice(1).forEach((p, i) => { limb(branch, path[i], p, 0.011 - i * 0.002, 0.009 - i * 0.002, wood); mesh(ball, wood, branch, p, [0.009 - i * 0.002, 0.009 - i * 0.002, 0.009 - i * 0.002]); });
-  limb(branch, [0.12, -0.12, 0.05], [0.21, -0.03, 0.075], 0.01, 0.007, wood); limb(branch, [0.21, -0.03, 0.075], [0.236, 0.034, 0.09], 0.007, 0.005, wood); // the button's stand
-  limb(branch, [0.21, -0.03, 0.075], [0.238, 0.075, 0.015], 0.0065, 0.005, wood); limb(branch, [0.238, 0.075, 0.015], [0.215, 0.166, -0.01], 0.005, 0.004, wood); // the toy mouse's shelf
-  mesh(new THREE.CylinderGeometry(0.034, 0.031, 0.006, 24), wood, branch, [0.215, 0.169, -0.01]); mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.001, 24), mat(0xd6ad7b), branch, [0.215, 0.1724, -0.01]);
-  limb(branch, path[1], [-0.185, 0.004, 0.135], 0.006, 0.0035, wood); limb(branch, path[2], [-0.262, 0.064, 0.085], 0.005, 0.0035, wood); limb(branch, path[2], [-0.215, 0.138, 0.03], 0.005, 0.003, wood);
-  limb(branch, [-0.25, 0.212, -0.01], [-0.296, 0.27, 0.022], 0.005, 0.0045, wood); limb(branch, [-0.296, 0.27, 0.022], [-0.314, 0.312, 0.05], 0.0045, 0.0045, wood); // the night hunt button's stand
-  [[-0.2, -0.005, 0.055, 0.6], [-0.257, 0.11, 0.02, -0.8], [-0.234, 0.172, 0.005, 0.5]].forEach(([x, y, z, r]) => mesh(ball, leaf, branch, [x, y, z], [0.013, 0.003, 0.007], [0.5, 0, r])); fuse(branch);
+  const wood = mat(0x7a553f), twiggy = (g, path, thick) => path.slice(1).forEach((p, i) => { limb(g, path[i], p, thick - i * 0.002, thick - 0.002 - i * 0.002, wood); mesh(ball, wood, g, p, [1, 1, 1].map(() => thick - 0.002 - i * 0.002)); });
+  const sprigs = (g, list) => list.forEach(([x, y, z, r]) => mesh(ball, leaf, g, [x, y, z], [0.013, 0.003, 0.007], [0.5, 0, r]));
+  const left = [[-0.12, -0.12, 0.05], [-0.19, -0.055, 0.07], [-0.235, 0.04, 0.045], [-0.245, 0.13, 0.01], [-0.25, 0.212, -0.01]], right = [[0.12, -0.12, 0.05], [0.2, -0.055, 0.055], [0.24, 0.025, 0.035], [0.25, 0.11, 0.005], [0.25, 0.2, -0.015]];
+  const a = bough('dress', ...left[0]), b = bough('dress', ...right[0]), c = bough('fetch', ...right[0]);
+  twiggy(a, left, 0.011); limb(a, left[1], [-0.185, 0.004, 0.135], 0.006, 0.0035, wood); limb(a, left[2], [-0.262, 0.064, 0.085], 0.005, 0.0035, wood); limb(a, left[2], [-0.215, 0.138, 0.03], 0.005, 0.003, wood); sprigs(a, [[-0.2, -0.005, 0.055, 0.6], [-0.257, 0.11, 0.02, -0.8], [-0.234, 0.172, 0.005, 0.5]]);
+  twiggy(b, right, 0.011); limb(b, right[2], [0.275, 0.052, 0.09], 0.005, 0.0035, wood); sprigs(b, [[0.212, -0.02, 0.055, -0.6], [0.262, 0.075, 0.018, 0.7], [0.238, 0.16, -0.002, -0.5]]);
+  twiggy(c, [right[0], [0.21, -0.03, 0.075], [0.238, 0.075, 0.015], [0.215, 0.166, -0.01]], 0.01); mesh(new THREE.CylinderGeometry(0.034, 0.031, 0.006, 24), wood, c, [0.215, 0.169, -0.01]); mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.001, 24), mat(0xd6ad7b), c, [0.215, 0.1724, -0.01]); sprigs(c, [[0.236, 0.02, 0.05, -0.6], [0.244, 0.11, 0.004, 0.6]]); // the toy mouse's shelf
+  [a, b, c].forEach(fuse);
+  const twigs = { 'graduation cap': [[0.249, 0.1, 0.009], [0.305, 0.112, 0.025]], 'detective hat': [[-0.226, 0.018, 0.05], [-0.302, 0.04, 0.062]], crown: [[0.243, 0.05, 0.028], [0.212, 0.085, 0.052]] };
   hats.filter(x => x.prize).forEach(x => { // a twig that grows once the hat is earned
-    const right = x.home.x > 0, from = right ? [0.226, 0.12, 0.003] : [-0.226, 0.018, 0.05], bend = right ? [0.272, 0.2, -0.02] : [-0.302, 0.04, 0.062], to = x.home.clone().add(V(0, 0.004, 0)).toArray();
-    x.twig = new THREE.Group(); x.twig.visible = false; x.twig.position.set(...from); root.add(x.twig); const at = p => p.map((v, i) => v - from[i]);
-    limb(x.twig, at(from), at(bend), 0.0055, 0.0045, wood); limb(x.twig, at(bend), at(to), 0.0045, 0.0035, wood); mesh(ball, wood, x.twig, at(bend), [0.0046, 0.0046, 0.0046]); mesh(ball, leaf, x.twig, at(bend.map((v, i) => v + [0.012, 0.004, 0.004][i] * (right ? 1 : -1))), [0.012, 0.003, 0.0065], [0.4, 0, right ? 0.5 : -0.4]); fuse(x.twig);
+    const [from, bend] = twigs[x.title], to = x.home.clone().add(V(0, 0.004, 0)).toArray(), at = p => p.map((v, i) => v - from[i]);
+    x.twig = new THREE.Group(); x.twig.visible = false; x.twig.position.set(...from); root.add(x.twig);
+    limb(x.twig, at(from), at(bend), 0.0055, 0.0045, wood); limb(x.twig, at(bend), at(to), 0.0045, 0.0035, wood); mesh(ball, wood, x.twig, at(bend), [0.0046, 0.0046, 0.0046]); mesh(ball, leaf, x.twig, at([bend[0] + 0.01 * Math.sign(to[0]), bend[1] + 0.004, bend[2] + 0.004]), [0.012, 0.003, 0.0065], [0.4, 0, to[0] > 0 ? 0.5 : -0.4]); fuse(x.twig);
   });
 }
 const wearer = hat => hat.slot === 'head' ? head : body;
@@ -408,13 +437,15 @@ function putOn(hat) {
   wearer(hat).add(hat.g); hat.g.position.copy(hat.spot); hat.g.rotation.copy(hat.turn); hat.g.scale.setScalar(1); hat.worn = true; hat.by = null;
 }
 function takeOff(hat) { if (hat.worn) { root.attach(hat.g); hat.worn = false; } }
+const there = x => x.worn || (x.got && sizes.dress > 0.5 && x.g.scale.x > 0.5); // can be picked up
 function animateHats(dt) {
-  const k = 1 - Math.exp(-6 * dt); branchSize += ((state === 'finale' && T > 6 && !hunt.phase ? 1 : 0) - branchSize) * (1 - Math.exp(-3 * dt)); // the branch grows out of the stump
-  branch.visible = branchSize > 0.02; branch.scale.setScalar(Math.max(0.001, branchSize)); branch.position.set(-0.12, -0.12, 0.05).multiplyScalar(1 - branchSize);
+  const k = 1 - Math.exp(-6 * dt), free = state === 'finale' && grown && !hunt.phase;
+  for (const id in sizes) sizes[id] += ((free && (activity === id || trial) ? 1 : 0) - sizes[id]) * (1 - Math.exp(-3 * dt)); // the smoothness test shows everything
+  boughs.forEach(({ g, id, base }) => { const s = sizes[id]; g.visible = s > 0.02; g.scale.setScalar(Math.max(0.001, s)); g.position.copy(base).multiplyScalar(1 - s); });
   hats.forEach((x, i) => {
-    if (x.twig) { x.grown = clamp((x.grown ?? 0) + (x.got ? 1.4 : -9) * (branchSize > 0.8 ? dt : 0), 0, 1); const s = branchSize * x.grown; x.twig.visible = s > 0.02; x.twig.scale.setScalar(Math.max(0.001, s)); }
-    x.g.visible = (branch.visible && x.got && (!x.twig || x.grown > 0.3)) || x.worn; if (x.worn) return;
-    x.g.scale.setScalar(THREE.MathUtils.lerp(x.g.scale.x, HAT_SCALE * Math.max(0.001, branchSize * (x.twig ? ss(x.grown, 0.3, 1) : 1)), k)); x.g.quaternion.slerp(upright, k);
+    if (x.twig) { x.grown = clamp((x.grown ?? 0) + (x.got ? 1.4 : -9) * (sizes.dress > 0.8 ? dt : 0), 0, 1); const s = sizes.dress * x.grown; x.twig.visible = s > 0.02; x.twig.scale.setScalar(Math.max(0.001, s)); }
+    if (x.worn) { x.g.visible = true; return; }
+    x.g.scale.setScalar(THREE.MathUtils.lerp(x.g.scale.x, HAT_SCALE * (x.by ? 1 : Math.max(0.001, sizes.dress * (x.twig ? ss(x.grown, 0.3, 1) : 1))), k)); x.g.visible = x.got && x.g.scale.x > 0.03; x.g.quaternion.slerp(upright, k); // without its branch, a hat that is taken off shrinks away
     if (!x.by) x.g.position.lerp(x.home.clone().add(V(0, Math.sin(clock * 1.8 + i * 1.7) * 0.004, 0)), k);
   });
 }
@@ -463,7 +494,7 @@ const nearToy = h => toy.mode === 'beak' && !h.flat && h.pos.distanceTo(toy.g.po
 // Picking it up, tossing it, and the owl's trip. Returns true while the owl is busy fetching.
 function playFetch(dt, hs) {
   const at = toy.g.position, middle = O.pos.clone().add(V(0, 0.09 * O.size, 0)); toy.t += dt;
-  if (toy.mode === 'home' || toy.mode === 'beak') for (const h of hs) {
+  if (toy.mode === 'beak' || (toy.mode === 'home' && sizes.fetch > 0.5)) for (const h of hs) {
     if (!h.pinch || h.done || carrying(h) || (h === buddy && sat)) continue;
     const near = grabGap(h, at) < (h.flat ? (h.down ? 0.045 : 0) : h.down ? (toy.mode === 'beak' ? 0.11 : 0.1) : toy.mode === 'beak' ? 0 : 0.055);
     const handed = toy.mode === 'beak' && h.down && !h.flat && gap(h, middle) < 0.2 && !hats.some(x => x.worn && grabGap(h, holdAt(x)) < wornReach(x)); // squeezing anywhere on the owl takes it, except on something it wears
@@ -484,7 +515,7 @@ function playFetch(dt, hs) {
     if (O.pos.distanceTo(toy.stand) < 0.05) toy.rest += dt; else toy.rest = 0;
     if (toy.rest > 0.45 || toy.t > 12) { toyMode('beak'); toy.due = toy.coming = true; toy.rest = 0; O.hop = 0.6; sfx.squeak(at); } // 12 s: never stuck
   } else if (toy.mode === 'beak') {
-    if (toy.coming && ((buddy && sat) || nested())) { toy.coming = false; if (++toy.brought >= FETCHES) earn('graduation cap'); }
+    if (toy.coming && ((buddy && sat) || nested())) { toy.coming = false; if (++toy.brought >= FETCHES) { earn('graduation cap'); stamp('fetch'); } }
     if (buddy && sat) toy.due = false;
     toy.rest = nested() ? toy.rest + dt : 0; if (toy.rest > 10) { toyMode('home'); toy.due = false; } // nobody wants it: the owl puts it back
   }
@@ -500,7 +531,7 @@ function route() {
 }
 const toyTurn = new THREE.Quaternion(), toyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 function animateToy(dt) {
-  const g = toy.g, k = 1 - Math.exp(-6 * dt), big = TOY_SCALE * Math.max(0.001, branchSize); g.visible = branchSize > 0.02; g.scale.setScalar(THREE.MathUtils.lerp(g.scale.x, big, k));
+  const g = toy.g, k = 1 - Math.exp(-6 * dt), big = TOY_SCALE * Math.max(0.001, sizes.fetch); g.visible = sizes.fetch > 0.02; g.scale.setScalar(THREE.MathUtils.lerp(g.scale.x, big, k));
   toyShade.visible = g.visible && (toy.mode === 'air' || toy.mode === 'down'); if (toyShade.visible) { toyShade.position.copy(toy.to); toyShade.position.y -= 0.0155; toyShade.scale.setScalar(toy.mode === 'air' ? 0.3 + 0.7 * Math.min(1, toy.t / toy.time) : 1); }
   if (toy.mode === 'home') { g.position.lerp(toy.home, k); toyEuler.set(0, -0.75, 0); }
   else if (toy.mode === 'held') toyEuler.set(0.15, Math.PI + 0.5 + Math.sin(clock * 9) * 0.12, 0);
@@ -516,7 +547,7 @@ function animateToy(dt) {
 /* ---------- Hide-and-seek trees ---------- */
 // The owl sits behind the low front leaves: up = its face peeks out, ducked = hidden.
 const leafA = mat(0x5f9e4f), leafB = mat(0x7dbb5c), bark = mat(0x7a553f);
-const trees = [0, 1, 2].map(() => {
+const trees = [0, 1, 2, 3, 4].map(() => { // three the first time, all five when it is played again
   const g = new THREE.Group(), crown = new THREE.Group(); g.add(crown); g.visible = false; root.add(g);
   [[-0.17, 0.08, 0, 0.12], [0.17, 0.08, 0, 0.12], [0, 0.14, -0.16, 0.15], [-0.11, 0.25, -0.08, 0.11], [0.11, 0.25, -0.08, 0.11], [0, 0.32, -0.1, 0.11], [0, -0.08, -0.02, 0.15]]
     .forEach(([x, y, z, r]) => mesh(leaves, leafA, crown, [x, y, z], [r, r, r]));
@@ -529,8 +560,8 @@ const trees = [0, 1, 2].map(() => {
 function plantTrees() {
   const xr = renderer.xr.isPresenting, side = pick([-1, 1]), k = xr ? 1 : 0.6;
   // [angle from straight ahead, height from the eyes]: a short turn, a big turn the other way, then up. All reachable from a chair.
-  const spots = xr ? [[0.95 * side, -0.25], [-1.35 * side, -0.2], [0.3 * side, 0.38]] : [[-0.22, 0.1, -0.12], [0.22, 0.1, -0.12], [0, 0.13, -0.32]];
-  trees.forEach((t, i) => {
+  const spots = xr ? [[0.95 * side, -0.25], [-1.35 * side, -0.2], [0.3 * side, 0.38], [-0.62 * side, 0.12], [1.75 * side, 0.2]] : [[-0.22, 0.1, -0.12], [0.22, 0.1, -0.12], [0, 0.13, -0.32], [-0.4, 0.27, -0.6], [0.4, 0.27, -0.6]];
+  trees.slice(0, grown ? 5 : 3).forEach((t, i) => {
     const [a, y, z] = spots[i];
     if (xr) { t.dir.set(Math.sin(a), 0, -Math.cos(a)); t.at.copy(headPos).addScaledVector(t.dir, 1.3); t.at.y = Math.min(headPos.y + y, 2.1 - root.position.y); }
     else { t.dir.set(0, 0, -1); t.at.set(a, y, z); }
@@ -665,6 +696,167 @@ const PREY = [
     } },
 ].map(p => { const g = new THREE.Group(); g.visible = false; root.add(g); p.wings = p.make(g) ?? []; fuse(g); g.traverse(o => { if (o.isMesh) o.material = clipped(o.material); }); return { ...p, g }; });
 
+/* ---------- The Menu book: every activity in one place, once the owl is grown ---------- */
+// It stands on the stump and leans on the nest. Choosing it, or pressing B or Y, opens it in front of the player, and the bookworm who lives in it pops out.
+// Every activity earns a stamp the first time. A page with every stamp earns the crown.
+const ICONS = { // drawn around the middle, about 70 across
+  dress: x => { x.fillRect(-36, 14, 72, 10); x.fillRect(-22, -32, 44, 48); x.fillStyle = '#e8604c'; x.fillRect(-22, 2, 44, 10); },
+  fetch: x => { [[-18, -13, 12, 12], [4, -15, 12, 12], [-2, 8, 32, 20]].forEach(([a, b, c, d]) => { x.beginPath(); x.ellipse(a, b, c, d, 0, 0, 7); x.fill(); }); x.lineWidth = 5; x.lineCap = 'round'; x.beginPath(); x.moveTo(27, 10); x.quadraticCurveTo(46, -6, 36, -24); x.stroke(); },
+  hunt: x => { x.beginPath(); x.arc(0, 0, 32, 0.347, 4.517); x.arc(14, -12, 28, 3.907, 0.958, true); x.fill(); },
+  hide: x => { x.fillRect(-6, 8, 12, 28); [[0, -14, 22], [-18, 3, 16], [18, 3, 16]].forEach(([a, b, r]) => { x.beginPath(); x.arc(a, b, r, 0, 7); x.fill(); }); },
+  stars: x => { x.beginPath(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, r = i % 2 ? 15 : 36; x.lineTo(Math.sin(a) * r, -Math.cos(a) * r); } x.fill(); },
+  egg: x => { x.beginPath(); x.moveTo(0, -36); x.bezierCurveTo(20, -36, 30, -4, 30, 10); x.bezierCurveTo(30, 28, 16, 37, 0, 37); x.bezierCurveTo(-16, 37, -30, 28, -30, 10); x.bezierCurveTo(-30, -4, -20, -36, 0, -36); x.fill(); x.fillStyle = '#58bfb2'; [[-9, -12, 6], [11, 2, 7], [-12, 16, 5]].forEach(([a, b, r]) => { x.beginPath(); x.arc(a, b, r, 0, 7); x.fill(); }); },
+};
+const GAMES = [ // in the order they appear: the left page, then the right page
+  { id: 'dress', title: 'Dress up', color: 0xf9cfae, about: n => 'Try hats and a scarf on ' + n + '.' },
+  { id: 'fetch', title: 'Fetch', color: 0xbfe5d0, about: n => 'Toss a toy mouse, and ' + n + ' brings it back.' },
+  { id: 'hunt', title: 'Night hunt', color: 0xccd4f8, about: n => 'Send ' + n + ' out into a moonlit meadow.' },
+  { id: 'hide', title: 'Hide and seek', color: 0xd3e6a8, about: n => n + ' hides in the trees around you. Can you find it?' },
+  { id: 'stars', title: 'Stars', color: 0xfde08d, about: n => 'Hang stars in your room for ' + n + ' to catch.' },
+  { id: 'egg', title: 'New egg', color: 0xf1e2d0, about: () => 'Start over and hatch a new owl.' },
+], STAMPED = GAMES.slice(0, 5), stamps = new Set(), gameOf = id => GAMES.find(x => x.id === id);
+const PAGE = { w: 0.132, h: 0.186, t: 0.009 }, SMALL = 0.64; // SMALL: its size while it stands on the stump
+const book = new THREE.Group(), halves = [-1, 1].map(s => { // origin: the spine. Each half lies open, facing +z
+  const g = new THREE.Group(), red = mat(0xa83c38), paper = mat(0xf6ead2); book.add(g);
+  mesh(new THREE.BoxGeometry(PAGE.w + 0.005, PAGE.h + 0.009, 0.003), red, g, [s * (PAGE.w + 0.005) / 2, 0, -PAGE.t - 0.0015]); mesh(new THREE.BoxGeometry(PAGE.w, PAGE.h, PAGE.t), paper, g, [s * PAGE.w / 2, 0, -PAGE.t / 2]); fuse(g);
+  return { g, page: sheet(PAGE.w, PAGE.h, g, [s * PAGE.w / 2, 0, 0.0004], 528) };
+}), [leftHalf, rightHalf] = halves, spine = mesh(new THREE.BoxGeometry(PAGE.t * 2 + 0.006, PAGE.h + 0.009, 0.003), mat(0x8c302d), book);
+root.add(book); book.visible = false;
+{ // the front cover
+  const c = sheet(PAGE.w, PAGE.h, leftHalf.g, [-(PAGE.w + 0.005) / 2, 0, -PAGE.t - 0.0033], 512); c.m.rotation.y = Math.PI;
+  c.draw((x, w, h) => {
+    x.strokeStyle = x.fillStyle = '#ffd978'; x.lineWidth = 9; x.beginPath(); x.roundRect(30, 30, w - 60, h - 60, 34); x.stroke(); x.lineWidth = 4; x.beginPath(); x.roundRect(48, 48, w - 96, h - 96, 22); x.stroke();
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '700 156px Georgia, "Noto Serif", serif'; x.fillText('Menu', w / 2, 200, w - 130);
+    x.translate(w / 2, 480); x.lineWidth = 13; x.lineCap = x.lineJoin = 'round'; x.beginPath(); x.ellipse(0, 20, 108, 122, 0, 0, 7); x.stroke(); // an owl
+    x.beginPath(); x.moveTo(-94, -42); x.lineTo(-104, -138); x.lineTo(-34, -96); x.moveTo(94, -42); x.lineTo(104, -138); x.lineTo(34, -96); x.stroke();
+    [-1, 1].forEach(s => { x.beginPath(); x.arc(s * 44, -18, 34, 0, 7); x.stroke(); x.beginPath(); x.arc(s * 44, -18, 13, 0, 7); x.fill(); }); x.beginPath(); x.moveTo(0, 4); x.lineTo(-15, 30); x.lineTo(0, 52); x.lineTo(15, 30); x.fill();
+    x.lineWidth = 9; [[-34, 86], [0, 86], [34, 86], [-17, 112], [17, 112]].forEach(([a, b]) => { x.beginPath(); x.arc(a, b - 10, 15, 0.3, 2.84); x.stroke(); });
+  });
+}
+const INK = '#3a2418';
+function makeTile(parent, p, w, h, game, color, title = game.title) { // a raised picture on a page
+  const g = new THREE.Group(), cap = new THREE.Group(), face = mat(color, { roughness: 0.55, emissive: 0xffa63d, emissiveIntensity: 0 }); g.position.set(...p); parent.add(g); g.add(cap); g.visible = false;
+  mesh(slab(w, h, 0.0045, 0.009, 0.001), face, cap); const b = button(g, cap, w, h, 0.0045, { slop: 0.0028, dip: 0.0035, deep: 0.05, glow: k => { face.emissiveIntensity = k; } });
+  return Object.assign(b, { game, title, label: sheet(w, h, cap, [0, 0, 0.005], 640) });
+}
+const ROWS = [0.0585, 0.0055, -0.0475], TILE = [0.119, 0.047], tiles = GAMES.map((x, i) => makeTile(halves[i < 3 ? 0 : 1].g, [(i < 3 ? -1 : 1) * PAGE.w / 2, ROWS[i % 3], 0.0004], ...TILE, x, x.color));
+// "Keep playing" lies where "New egg" was, so pressing twice by accident never says goodbye to an owl.
+const sure = makeTile(leftHalf.g, [-PAGE.w / 2, ROWS[2], 0.0004], ...TILE, gameOf('egg'), 0xf1e2d0), keep = makeTile(rightHalf.g, [PAGE.w / 2, ROWS[2], 0.0004], ...TILE, null, 0xa5dfbf, 'Keep playing');
+const shut = makeTile(book, [0, -PAGE.h / 2 - 0.0205, 0.002], 0.082, 0.031, null, 0xe8604c, 'Close'); // a ribbon under the spine
+tiles.forEach(b => { b.rivals = tiles; }); sure.rivals = keep.rivals = [sure, keep];
+const cover = button(new THREE.Group(), new THREE.Group(), PAGE.w, PAGE.h, 0, { slop: 0.018, deep: 0.08 }); cover.g.position.set(PAGE.w / 2, 0, PAGE.t + 0.004); book.add(cover.g); cover.g.add(cover.cap); // the closed book is a button too
+const cursors = [0, 1, 2, 3, 4].map(() => { const c = mesh(ballSmall, new THREE.MeshBasicMaterial({ color: 0xe8604c }), book, [0, 0, 0], [0.0032, 0.0032, 0.0012]); c.visible = false; return c; }); // where each hand points on the page
+// The bookworm
+const worm = new THREE.Group(), wormHead = new THREE.Group(), LINKS = 9, rings = new THREE.InstancedMesh(ballSmall, mat(0xffffff), LINKS), bubble = sheet(0.092, 0.036, worm, [0.068, 0, 0.004], 512); book.add(worm); worm.add(rings, wormHead); rings.frustumCulled = false;
+{
+  const pink = mat(0xf3a48f), blush = mat(0xf07f7c), dark = mat(0x4a2f25), eye = mat(0xffffff), pupil = mat(0x1a1722), blue = mat(0x3f6fb5);
+  for (let i = 0; i < LINKS; i++) rings.setColorAt(i, new THREE.Color(i % 2 ? 0xf9c6b1 : 0xf3a48f));
+  mesh(ballSmall, pink, wormHead, [0, 0, 0], [0.0142, 0.0136, 0.0134]);
+  [-1, 1].forEach(s => { mesh(ballSmall, eye, wormHead, [s * 0.0062, 0.003, 0.0109], [0.0046, 0.0052, 0.003]); mesh(ballSmall, pupil, wormHead, [s * 0.0059, 0.0027, 0.0134], [0.0024, 0.0029, 0.0012]); mesh(ballSmall, eye, wormHead, [s * 0.0059 + 0.0008, 0.0038, 0.0145], [0.0008, 0.0009, 0.0004]);
+    mesh(new THREE.TorusGeometry(0.0066, 0.0009, 8, 24), dark, wormHead, [s * 0.0067, 0.003, 0.0135], [1, 1, 1], [0, s * 0.2, 0]); mesh(ballSmall, blush, wormHead, [s * 0.0092, -0.0042, 0.0098], [0.0026, 0.0017, 0.0016]); });
+  mesh(new THREE.TorusGeometry(0.0038, 0.0006, 6, 14, Math.PI), dark, wormHead, [0, -0.0035, 0.0132], [1, 1, 1], [0, 0, Math.PI]); // glasses above, a smile, and a bow tie
+  [-1, 1].forEach(s => mesh(ballSmall, blue, wormHead, [s * 0.0056, -0.0142, 0.0085], [0.0052, 0.0036, 0.0022], [0, 0, s * 0.45])); mesh(ballSmall, blue, wormHead, [0, -0.0142, 0.0095], [0.0023, 0.0023, 0.0021]); fuse(wormHead);
+}
+const menu = { open: false, u: 0, size: 0, page: 'main', t: 0, asked: false, later: 0, over: null, pick: null, inked: new Set(), rise: 0, at: V(), turn: new THREE.Quaternion(), saying: false }; // u: 0 on the stump, 1 open; later: seconds until it opens by itself; inked: the stamps that have been seen
+const SHELF = (() => { // how it stands on the stump
+  const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.36, 0.42, 0, 'YXZ')), foot = V(0.084, -0.045, 0.1); return { turn, at: foot.clone().add(V(-PAGE.w / 2, PAGE.h / 2 + 0.0045, PAGE.t).multiplyScalar(SMALL).applyQuaternion(turn)), middle: foot.clone().add(V(0, PAGE.h / 2, PAGE.t).multiplyScalar(SMALL).applyQuaternion(turn)) };
+})();
+const label = (x, text, cx, cy, width, size) => { // up to two lines, as large as fits
+  x.font = `700 ${size}px ${FONT}`; const lines = ['']; text.split(' ').forEach(w => { const t = (lines.at(-1) + ' ' + w).trim(); if (lines.at(-1) && x.measureText(t).width > width) lines.push(w); else lines[lines.length - 1] = t; });
+  lines.forEach((l, i) => x.fillText(l, cx, cy + (i - (lines.length - 1) / 2) * size * 1.08, width));
+};
+function drawTile(b) {
+  const id = b.game?.id, playing = id && id === activity && ['hunt', 'hide', 'stars'].includes(id), stamped = STAMPED.includes(b.game), key = [b.title, playing, menu.inked.has(id), id === 'dress' && hats.some(y => y.isNew)].join(); if (key === b.key) return; b.key = key;
+  b.label.draw((x, w, h) => {
+    x.fillStyle = x.strokeStyle = b === shut ? '#ffffff' : INK; x.textBaseline = 'middle';
+    if (!b.game) { x.textAlign = 'center'; label(x, b.title, w / 2, h / 2 + 4, w - 50, b === shut ? 104 : 74); return; }
+    x.save(); x.translate(80, h / 2); x.scale(1.5, 1.5); ICONS[id](x); x.restore(); x.textAlign = 'left'; label(x, playing ? 'Stop playing' : b.title, 160, h / 2 + 4, stamped ? 322 : 440, 58);
+    if (!stamped) return; const cx = w - 78, cy = h / 2;
+    if (!menu.inked.has(id)) { x.globalAlpha = 0.4; x.lineWidth = 5; x.setLineDash([13, 12]); x.beginPath(); x.arc(cx, cy, 50, 0, 7); x.stroke(); }
+    else { // a round ink stamp with an owl's footprint
+      x.translate(cx, cy); x.rotate(-0.22); x.fillStyle = x.strokeStyle = '#c23a30'; x.globalAlpha = 0.92; x.lineWidth = 8; x.beginPath(); x.arc(0, 0, 54, 0, 7); x.stroke(); x.lineWidth = 3; x.beginPath(); x.arc(0, 0, 43, 0, 7); x.stroke();
+      x.lineCap = 'round'; x.lineWidth = 13; [[-20, -17], [0, -27], [20, -17], [0, 24]].forEach(([a, c]) => { x.beginPath(); x.moveTo(0, 4); x.lineTo(a, c); x.stroke(); });
+    }
+    if (id === 'dress' && hats.some(y => y.isNew)) { x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.setLineDash([]); x.fillStyle = '#e8604c'; x.beginPath(); x.roundRect(w - 172, 8, 164, 62, 31); x.fill(); x.fillStyle = '#ffffff'; x.textAlign = 'center'; x.font = `700 44px ${FONT}`; x.fillText('New hat', w - 90, 41, 146); }
+  });
+}
+function drawBook() { // the pages and everything on them
+  const first = name.split(' ')[0], all = STAMPED.every(x => menu.inked.has(x.id)), sureNow = menu.page === 'sure', texts = sureNow ? ['Hatch a new egg?', first + ' would love to keep playing with you!'] : all ? ['All 5 stamps!', 'The crown is yours'] : [menu.inked.size + ' of 5 stamps', 'Fill them all for a crown'];
+  halves.forEach(({ page }, i) => page.key !== texts[i] && page.draw((x, w, h) => { page.key = texts[i];
+    x.fillStyle = '#fff6e3'; x.fillRect(0, 0, w, h); const g = x.createLinearGradient(i ? 0 : w, 0, i ? 90 : w - 90, 0); g.addColorStop(0, 'rgba(120,80,50,0.32)'); g.addColorStop(1, 'rgba(120,80,50,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); // darker toward the spine
+    x.fillStyle = '#7a4a33'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    if (sureNow) { x.fillStyle = INK; label(x, texts[i], w / 2, 250, w - 90, 58); } else { x.font = `600 38px ${FONT}`; x.fillText(texts[i], w / 2, h - 40, w - 60); }
+  }));
+  shut.title = ['hunt', 'hide', 'stars'].includes(activity) ? 'Keep playing' : 'Close'; [...tiles, sure, keep, shut].forEach(drawTile);
+}
+const nextUp = () => hats.some(x => x.isNew) && activity !== 'dress' ? gameOf('dress') : STAMPED.find(x => !stamps.has(x.id)) ?? null; // what the bookworm suggests
+function openMenu() {
+  if (toy.mode !== 'home') toyMode('home'); toy.by = null; toy.due = toy.coming = false; hats.forEach(x => { x.by = null; }); wow = 0; idle = 0;
+  Object.assign(menu, { open: true, t: 0, later: 0, page: 'main', over: null, pick: nextUp() }); news = []; hands.forEach(h => { h.done = h.pinch; h.petting = false; }); sfx.page();
+  const xr = renderer.xr.isPresenting, nest = headPos.clone().negate().setY(0), far = nest.length(), here = !xr || (offTo(V()) < 0.5 && far > 0.2 && far < 1.1), way = here ? nest : gaze.clone().setY(0); if (way.length() < 0.05) way.set(0, 0, -1); way.normalize(); // between the player and the nest, or in front of a player who has turned away
+  menu.big = xr ? 1 : 0.8; if (!xr) menu.at.set(0, 0.1, 0.3); else menu.at.copy(headPos).addScaledVector(way, handheld ? 0.5 : here ? clamp(far - 0.2, 0.28, 0.42) : 0.4).setY(headPos.y - (handheld ? 0.12 : 0.36));
+  const lean = Math.atan2(headPos.y - menu.at.y, Math.hypot(headPos.x - menu.at.x, headPos.z - menu.at.z)); menu.turn.setFromEuler(new THREE.Euler(-lean * (xr && !handheld ? 0.8 : 1), Math.atan2(-way.x, -way.z), 0, 'YXZ'));
+  turnTo('main');
+  bubble.draw((x, w, h) => { const say = !menu.pick ? 'Pick any you like!' : menu.pick.id === 'dress' && hats.some(y => y.isNew) ? 'Try your new hat!' : 'Try ' + menu.pick.title + '!'; x.fillStyle = '#ffffff'; x.strokeStyle = INK; x.lineWidth = 8; x.lineJoin = 'round'; x.beginPath(); x.roundRect(54, 8, w - 62, h - 16, 60); x.fill(); x.stroke(); x.beginPath(); x.moveTo(60, h * 0.42); x.lineTo(10, h * 0.62); x.lineTo(62, h * 0.7); x.closePath(); x.fill(); x.beginPath(); x.moveTo(55, h * 0.42); x.lineTo(10, h * 0.62); x.lineTo(57, h * 0.7); x.stroke(); x.fillStyle = INK; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 56px ${FONT}`; x.fillText(say, w / 2 + 23, h / 2 + 3, w - 110); });
+}
+function turnTo(page) { menu.page = page; menu.t = 0; [...tiles, sure, keep, shut].forEach(b => { b.wait = 0.55; b.going = 0; b.ahead.clear(); }); drawBook(); }
+function closeMenu() { menu.open = false; menu.over = null; idle = since = 0; hands.forEach(h => { h.done = h.pinch; h.wait = Math.max(h.wait, 1); }); sat = buddy ? 1 : 0; armed = false; if (buddy) satY = buddy.pos.y; sfx.page(); }
+function stamp(id) { stamps.add(id); if (STAMPED.every(x => stamps.has(x.id))) earn('crown'); }
+const HOW = (hs, touch) => { // how to press something, in the words for what this player holds
+  const ctrl = hs.some(isController); return { pick: touch && !pointing ? 'Tap one.' : pointing ? 'Look at one and pinch.' : ctrl ? 'Touch one, or point and squeeze the trigger.' : 'Touch one, or point at it and pinch.',
+    open: touch && !pointing ? 'Tap the Menu book to choose a game.' : pointing ? 'Look at the Menu book and pinch.' : ctrl ? 'Point at the Menu book and squeeze the trigger' + (hs.some(h => isController(h) && h.src.gamepad?.buttons.length > 5) ? ', or press B or Y.' : '.') : 'Touch the Menu book, or point at it and pinch.' };
+};
+// The open book. Returns true when the player really wants a new egg.
+function browse(dt, hs, touch) {
+  if (menu.u === 1) menu.t += dt; idle = hs.some(h => h.down) ? 0 : idle + dt; const first = name.split(' ')[0], sureNow = menu.page === 'sure', say = (...a) => { menu.saying = true; caption(...a); menu.saying = false; };
+  let hit = null, over = null; for (const b of sureNow ? [sure, keep, shut] : [...tiles, shut]) { if (pushed(b, dt, hs, true)) hit = b; if (b.hot) over = b; }
+  if (over && over !== menu.over) sfx.tick(); menu.over = over; const id = over?.game?.id;
+  if (sureNow) say('Start over?', 'This says goodbye to ' + first + ' and starts with a new egg.', 5);
+  else if (id && id === activity && ['hunt', 'hide', 'stars'].includes(id)) say('Stop playing?', first + ' comes back to the nest.', 5);
+  else if (over && over !== shut) say(over.title, over.game.about(first), 5); else say('What shall we play?', HOW(hs, touch).pick, 5);
+  const fresh = [...stamps].find(x => !menu.inked.has(x)); // new stamps are pressed onto the page one by one
+  if (fresh && !sureNow && menu.t > 0.7 && (menu.inkAt ?? 0) < clock) { menu.inked.add(fresh); menu.inkAt = clock + 0.45; const b = tiles.find(x => x.game.id === fresh); drawBook(); b.cap.position.z = -0.004; sfx.thump(); burst(root.worldToLocal(b.g.localToWorld(V(0.045, 0, 0.01))), 7, [0xe8604c, ...GOLD], 0.12); }
+  if (sureNow && menu.t > 15) turnTo('main'); if (!hit) return false;
+  if (hit === sure) return true; if (hit === shut || hit === keep) closeMenu(); else if (hit.game.id === 'egg') { sfx.page(); turnTo('sure'); }
+  else { const stop = hit.game.id === activity && ['hunt', 'hide', 'stars'].includes(activity); closeMenu(); if (stop) stopGame(); else play(hit.game.id); } return false;
+}
+/* Starting and stopping activities. activity: what is out right now ('dress', 'fetch', 'hunt', 'hide', 'stars'), or null */
+function play(id) { if (id === activity) return; stopGame(); if (hunt.phase) next = id; else begin(id); } // the night window has to close first
+function begin(id) {
+  activity = id; next = cheer = null; since = 0; menu.later = 0; if (id !== 'dress' && id !== 'fetch') { buddy = null; O.petTo = 0; }
+  if (id === 'hunt') startHunt(); else if (id === 'hide') startHide(); else if (id === 'stars') { go('stars'); caught = 0; }
+}
+function stopGame() { // back to the nest
+  menu.later = 0; if (hunt.phase) { menu.later = -1; if (hunt.phase !== 'close') { hunt.eye = hunt.hand = null; huntTo('close'); } } // -1: whoever stops a hunt in the book has just seen the book
+  else if (state !== 'finale') { stars.forEach(s => root.remove(s.m)); stars = []; if (state === 'hide') endSeek(); go('finale'); T = 20; }
+  activity = null;
+}
+function finishGame(title, text) { stopGame(); cheer = { title, text, t: 0 }; menu.later = 4; sfx.win(); burst(V(0, 0.42, -0.1), 40, GOLD, 0.4); } // the book opens by itself, so there is always something to do next
+const wormTurn = new THREE.Euler(), poseQ = new THREE.Quaternion();
+function animateMenu(dt) {
+  menu.size += ((grown ? 1 : 0) - menu.size) * (1 - Math.exp(-5 * dt)); menu.u = clamp(menu.u + (menu.open ? dt / 0.85 : -dt / 0.5), 0, 1); book.visible = menu.size > 0.02; cover.out = menu.u ? 0 : menu.size;
+  if (!book.visible) return;
+  const e = ss(menu.u, 0, 0.75), wide = ss(menu.u, 0.25, 1), hint = cover.lit * 0.12; book.position.lerpVectors(SHELF.at, menu.at, e); book.position.y += Math.sin(Math.PI * e) * 0.05; book.quaternion.copy(SHELF.turn).slerp(menu.turn, e);
+  book.scale.setScalar(Math.max(0.001, menu.size * THREE.MathUtils.lerp(SMALL * (1 + hint), menu.big ?? 1, e))); leftHalf.g.rotation.y = Math.PI * (1 - wide) + 0.12 * wide; rightHalf.g.rotation.y = -0.12 * wide;
+  const half = Math.PI / 2 * (1 - wide); spine.rotation.y = half; spine.position.set(-0.0015 * Math.sin(half), 0, -(PAGE.t + 0.0015) * Math.cos(half));
+  const list = menu.page === 'sure' ? [sure, keep] : tiles;
+  [...tiles, sure, keep, shut].forEach(b => { const i = list.indexOf(b), on = menu.u === 1 && menu.open && (b === shut || (i >= 0 && menu.t > i * 0.05)) || (i >= 0 && menu.page === 'sure' && menu.open); b.out = clamp(b.out + (on ? 6 : -9) * dt, 0, 1); b.g.visible = b.out > 0.02; b.g.scale.setScalar(Math.max(0.001, b.out * (1 + 0.12 * Math.sin(Math.PI * b.out)))); }); // they pop up one after the other
+  const picked = menu.pick && menu.page === 'main' ? tiles.find(b => b.game === menu.pick) : null; if (picked && !menu.over) picked.glow(0.16 + 0.14 * Math.sin(clock * 5));
+  cursors.forEach((c, i) => { // a dot where a hand points
+    const h = hands[i]; c.visible = false; if (menu.u < 1 || !menu.open || !h.active || h.flat) return; const o = book.worldToLocal(root.localToWorld(h.origin.clone())), d = book.worldToLocal(root.localToWorld(h.origin.clone().add(h.dir))).sub(o), k = (0.008 - o.z) / d.z; if (d.z >= 0 || k < 0) return;
+    o.addScaledVector(d, k); c.visible = Math.abs(o.x) < PAGE.w + 0.005 && o.y < PAGE.h / 2 + 0.005 && o.y > -PAGE.h / 2 - 0.04; c.position.copy(o); c.position.z += Math.abs(o.x) * 0.12;
+  });
+  // The worm: peeks out of the closed book now and then, comes all the way out when it opens, and looks at whatever the player points to
+  const peek = !menu.open && !menu.u && (cover.lit > 0.2 ? 0.55 : clock % 7 < 2.4 && !['hunt', 'hide', 'stars'].includes(activity) ? 0.42 : 0), up = menu.open ? (menu.u === 1 ? 1 : 0) : peek; menu.rise += (up - menu.rise) * (1 - Math.exp((up > menu.rise ? -7 : -14) * dt));
+  worm.visible = menu.rise > 0.02; if (!worm.visible) return; const tall = 0.07 * menu.rise; worm.position.set(PAGE.w * THREE.MathUtils.lerp(0.55, 0.7, e), PAGE.h / 2, -0.004 * e);
+  const curve = t => V(Math.sin(clock * 2.2 + t * 2.4) * 0.0055 * t * menu.rise + t * t * 0.004, -0.012 + (tall + 0.012) * t, 0.012 * t * t * menu.rise);
+  for (let i = 0; i < LINKS; i++) { const p = curve(i / (LINKS - 1)); tmpO.position.copy(p); tmpO.rotation.set(0, 0, 0); tmpO.scale.set(0.0105, 0.0082, 0.0105).multiplyScalar(clamp((p.y + 0.006) / 0.006, 0.001, 1)); tmpO.updateMatrix(); rings.setMatrixAt(i, tmpO.matrix); } rings.instanceMatrix.needsUpdate = true;
+  const top = curve(1), look = menu.over ?? picked; wormHead.position.copy(top).add(V(0, 0.009, 0.002)); wormHead.scale.setScalar(clamp(menu.rise * 2.5, 0.001, 1));
+  if (look && menu.open) { const at = worm.worldToLocal(look.g.getWorldPosition(V())).sub(wormHead.position); wormTurn.set(clamp(-Math.atan2(at.y, 0.1) * 0.55, -0.4, 0.62), clamp(Math.atan2(at.x, 0.09), -0.95, 0.7), Math.sin(clock * 2.2) * 0.08); } else wormTurn.set(menu.open ? -0.15 : -0.3, 0, Math.sin(clock * 2.2) * 0.12);
+  wormHead.quaternion.slerp(poseQ.setFromEuler(wormTurn), 1 - Math.exp(-9 * dt));
+  const talk = menu.open && menu.page === 'main' && menu.t > 0.3 ? 1 : 0; menu.talk = (menu.talk ?? 0) + (talk - (menu.talk ?? 0)) * (1 - Math.exp(-10 * dt)); bubble.m.visible = menu.talk > 0.03; bubble.m.scale.setScalar(Math.max(0.001, menu.talk)); bubble.m.position.set(0.068 - (1 - menu.talk) * 0.046, tall + 0.013, 0.006);
+}
+
 /* ---------- Caption panel ---------- */
 const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 380;
 const cx = cv.getContext('2d'), panelTex = new THREE.CanvasTexture(cv); panelTex.colorSpace = THREE.SRGBColorSpace; panelTex.anisotropy = 4;
@@ -695,7 +887,7 @@ function movePanel(dt) {
   const away = at.distanceTo(panelHome) > 0.02; panel.rotation.set(away ? 0 : homeSize > 1 ? 0.2 : -0.08, away ? Math.atan2(headPos.x - at.x, headPos.z - at.z) : homeTurn, 0, 'YXZ'); if (ink.opacity < 0.05 || !away) panel.scale.setScalar(away || at.distanceTo(panelAt) > 0.25 ? 1 : homeSize);
 }
 function caption(title, text, dots = -1) {
-  if (trial && !trial.saying) return; // the smoothness test has the sign to itself
+  if ((trial && !trial.saying) || (menu.open && !menu.saying)) return; // the smoothness test, or the open book, has the sign to itself
   const key = title + text + dots; if (key === capKey) return; capKey = key;
   cx.clearRect(0, 0, 1024, 380);
   cx.fillStyle = 'rgba(24,28,50,0.93)'; cx.beginPath(); cx.roundRect(8, 8, 1008, 364, 48); cx.fill();
@@ -740,6 +932,7 @@ const sfx = {
   far: p => { const out = placed(p); tone(300, 320, 0.2, 0.3, 'sine', 0, out); tone(320, 250, 0.5, 0.32, 'sine', 0.35, out); }, // another owl, far away
   whoosh: p => noise(0.25, 0.06, placed(p)),
   squeak: p => { const out = placed(p); tone(1150, 1900, 0.07, 0.07, 'triangle', 0, out); tone(1900, 1300, 0.09, 0.06, 'triangle', 0.075, out); },
+  page: () => { const out = placed(book.position); noise(0.16, 0.07, out); noise(0.22, 0.06, out, 0.13); }, tick: () => tone(900, 980, 0.03, 0.025), thump: () => { tone(170, 70, 0.12, 0.2); noise(0.06, 0.05, placed(book.position)); },
   crack: () => { tone(1800, 300, 0.05, 0.08, 'square'); tone(1300, 200, 0.06, 0.06, 'square', 0.06); },
   grab: () => tone(500, 760, 0.09, 0.08), munch: () => [0, 0.13, 0.26].forEach(d => tone(260, 140, 0.08, 0.1, 'triangle', d)),
   chime: i => { const f = PENTA[i % 6]; tone(f, f, 0.7, 0.12); tone(f * 2, f * 2, 0.5, 0.04); },
@@ -748,7 +941,7 @@ const sfx = {
 
 /* ---------- Input: hands, controllers and mouse/touch all become the same thing ---------- */
 // Four slots for the headset's or phone's inputs (some headsets report extra ones for a pinch), then one for the mouse.
-const MOUSE = 4, hands = [0, 1, 2, 3, 4].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === MOUSE, src: null, held: new Set(), last: V(), fling: V(), speeds: [], tip: V(), ahead: false, hot: false, still: 0, petting: false, done: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V(), atToy: 0, atOwl: 0 }));
+const MOUSE = 4, hands = [0, 1, 2, 3, 4].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === MOUSE, src: null, held: new Set(), last: V(), fling: V(), speeds: [], tip: V(), hot: false, aims: 0, still: 0, petting: false, done: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V(), atToy: 0, atOwl: 0 }));
 // `flat` = a mouse or a finger on a phone screen: it aims a ray instead of reaching into the room.
 const press = (H, b) => { if (!H.held.has(b)) { H.held.add(b); H.down = true; } H.pinch = true; };
 const release = (H, b) => { H.held.delete(b); H.pinch = H.held.size > 0; };
@@ -796,7 +989,9 @@ function readInput(dt) {
       H.dir.set(0, 0, -1).applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion())).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
       H.pos.copy(H.origin).addScaledVector(H.dir, Math.max(0.3, V(0, 0.08, 0.08).sub(H.origin).dot(H.dir))); return;
     }
-    if (!H.src.hand) [4, 5].forEach(n => { if (H.src.gamepad?.buttons[n]?.pressed) press(H, n); else release(H, n); });
+    if (!H.src.hand) [4, 5].forEach(n => { // 4: A or X, 5: B or Y. B or Y opens the menu, but until there is a menu it squeezes like any other button
+      const on = !!H.src.gamepad?.buttons[n]?.pressed, key = n === 5 && grown; if (key && on && !H.key) menu.asked = true; if (n === 5) H.key = on; if (on && !key) press(H, n); else release(H, n);
+    });
     if (H.src.hand) {
       if (!a?.visible || !b?.visible) { if (!pinchEvents) release(H, 'trigger'); return; }
       const thumb = b.getWorldPosition(V()), apart = a.getWorldPosition(H.pos).distanceTo(thumb); H.tip.copy(H.pos); H.pos.lerp(thumb, 0.5);
@@ -829,18 +1024,24 @@ const grabGap = (h, p) => Math.min(gap(h, p), ...(h.down && !h.flat ? h.speeds.f
 const live = () => hands.filter(h => h.active);
 
 /* ---------- Game flow ---------- */
-let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, buddy = null, sat = 0, satY = 0, armed = false, idle = 0, wow = 0, tried = null, favorite = null, found = false, cooed = 0, name = '', fails = 0;
+let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, buddy = null, sat = 0, satY = 0, armed = false, idle = 0, wow = 0, tried = null, favorite = null, found = false, cooed = 0, name = '';
+let grown = false, activity = null, next = null, since = 0, cheer = null; // grown: the first time through is done, so there is a menu; since: seconds this activity has been out; cheer: what the sign says after a game
 const go = s => { state = s; T = 0; };
-const seek = { round: 0, phase: 'grow', t: 0, look: 0, held: 0, hoot: 0, trail: null };
+const seek = { round: 0, order: [0, 1, 2], phase: 'grow', t: 0, look: 0, held: 0, hoot: 0, trail: null };
 const seekTo = phase => { seek.phase = phase; seek.t = seek.look = seek.held = seek.hoot = 0; seek.trail = null; };
 const endSeek = () => { trees.forEach(t => { t.sizeTo = 0; }); O.sizeTo = 1.4; };
+function startHide() { // three rounds the first time, more rounds and trees when it is chosen from the menu
+  go('hide'); seek.round = 0; seekTo('grow'); plantTrees(); O.sizeTo = 1.4 * trees[0].k; seek.order = [0, 1, 2];
+  if (grown) for (seek.order = [Math.floor(Math.random() * 5)]; seek.order.length < HIDES_AGAIN;) { const t = Math.floor(Math.random() * 5); if (t !== seek.order.at(-1)) seek.order.push(t); } // never the same tree twice in a row
+}
 function reset(fresh = false) { // back to the egg: the same one, or a new one
   if (fresh) { newOwl(); greet(); }
+  grown = false; activity = next = cheer = null; since = 0; stamps.clear(); menu.inked.clear(); Object.assign(menu, { open: false, u: 0, size: 0, asked: false, later: 0, over: null, rise: 0 }); book.visible = false; sizes.dress = sizes.fetch = 0;
   Object.assign(hunt, { phase: null, eye: null, hand: null, ride: null, size: 0, dark: 0, done: 0 }); animateNight(0); hang(NEST_SIGN, 0, 1); panel.scale.setScalar(1);
   endSeek(); trees.forEach(t => { t.size = 0; }); seek.round = 0; seekTo('grow'); panel.position.copy(panelHome); panelAt.copy(panelHome);
   go('ready'); warm = perch = fed = caught = both = 0;
   egg.visible = true; egg.position.set(0, 0.045, 0); egg.scale.setScalar(1); eggTop.visible = true; eggTop.position.set(0, 0, 0); eggTop.rotation.set(0, 0, 0); eggBottom.scale.setScalar(1); crackDots.visible = true; crackDots.count = 0; shellMat.emissiveIntensity = 0;
-  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0, yaw: 0, face: 0, turn: 0, noticed: false }); buddy = null; idle = 0; hands.forEach(h => { h.fresh = true; h.wait = 0; }); wow = 0; tried = null; found = false; favorite = hats.find(x => x.title === FAVORITES[who.hat % FAVORITES.length]); news = null; O.dance = 0; ask(0); resetToy(); branchSize = 0; hats.forEach(x => { takeOff(x); x.by = null; x.got = !x.prize; x.grown = 0; if (x.twig) x.twig.visible = false; x.g.visible = false; x.g.position.copy(x.home); x.g.scale.setScalar(0.001); }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
+  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0, yaw: 0, face: 0, turn: 0, noticed: false }); buddy = null; idle = 0; hands.forEach(h => { h.fresh = true; h.wait = 0; }); wow = 0; tried = null; found = false; favorite = hats.find(x => x.title === FAVORITES[who.hat % FAVORITES.length]); news = []; O.dance = 0; resetToy(); hats.forEach(x => { takeOff(x); x.by = null; x.isNew = false; x.got = !x.prize; x.grown = 0; if (x.twig) x.twig.visible = false; x.g.visible = false; x.g.position.copy(x.home); x.g.scale.setScalar(0.001); }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
   hoppers.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
   stars.forEach(s => root.remove(s.m)); stars = [];
   name = nameOf(who); dressOwl(OWL_COLORS[who.color % OWL_COLORS.length]);
@@ -867,8 +1068,9 @@ function setStump(h) { trunk.scale.y = Math.max(0.1, h - 0.058); trunk.position.
 
 function update(dt) {
   T += dt; clock += dt; ring.visible = false; panel.visible = !(state === 'finale' && T > 1.8 && T < 6);
-  const hs = live(), clicked = hs.filter(h => h.down), pulse = 1 + Math.sin(clock * 4) * 0.12;
-  const guide = (p, r = 1) => { ring.visible = true; ring.position.copy(p); ring.scale.setScalar(r * pulse); ring.lookAt(headW); };
+  hands.forEach(h => { h.aims = h.hot ? h.aims + dt : 0; h.hot = false; if (!h.pinch) h.done = false; });
+  let hs = live(), clicked = hs.filter(h => h.down); const pulse = 1 + Math.sin(clock * 4) * 0.12;
+  const guide = (p, r = 1) => { if (menu.open) return; ring.visible = true; ring.position.copy(p); ring.scale.setScalar(r * pulse); ring.lookAt(headW); };
   const touch = !renderer.xr.isPresenting || handheld || pointing, ctrl = hs.some(isController);
   // Staff shortcut: raise both hands to eye level and pinch (or hold both triggers) for 3 seconds to restart.
   // The raised hands matter: beginners often squeeze both hands without meaning anything by it.
@@ -876,6 +1078,12 @@ function update(dt) {
   both = hands.filter(raised).length > 1 && state !== 'ready' ? both + dt : 0;
   if (both > 3) { reset(true); return; }
   if (clicked.length) notice(); // any squeeze, pinch or tap calls the owl
+  const how = HOW(hs, touch); since += dt;
+  if (grown && !trial) {
+    if (menu.asked) { if (menu.open) closeMenu(); else openMenu(); } else if (!menu.open && pushed(cover, dt, hs)) openMenu();
+  }
+  menu.asked = false;
+  if (menu.open) { if (browse(dt, hs, touch) || idle > 90) { reset(true); return; } hs = []; clicked = []; } // whatever else is going on carries on by itself, but the hands belong to the book
 
   hoppers.forEach((b, i) => {
     const on = state === 'feed' && !b.eaten; b.g.visible = on; if (!on) return; fidget(b, i);
@@ -933,8 +1141,8 @@ function update(dt) {
     if (landed) { if (perch === 0) sfx.hoot(); perch += dt; }
     if (perch > PERCH_SECONDS) { O.sizeTo = 1.4; O.growTo = 1; burst(headAt(), 30, GOLD); sfx.win(); O.target.set(0, 0, 0); go('stars'); }
   } else if (state === 'stars') {
-    caption('Point', `${touch ? 'Tap open space' : ctrl ? 'Point into the room and squeeze the trigger' : 'Point into the room and pinch'} to hang a star. ${STARS - caught} to go!`, 3);
-    if (T > 1) for (const h of clicked) if (stars.length < 3 && caught + stars.length < STARS) {
+    const goal = grown ? STARS_AGAIN : STARS; caption('Point', `${touch ? 'Tap open space' : ctrl ? 'Point into the room and squeeze the trigger' : 'Point into the room and pinch'} to hang a star. ${goal - caught} to go!`, grown ? 5 : 3);
+    if (T > 1) for (const h of clicked) if (!h.hot && !h.done && stars.length < 3 && caught + stars.length < goal) {
       const p = h.flat ? h.pos.clone() : h.origin.clone().addScaledVector(h.dir, 1.15);
       p.y = clamp(p.y, 0.3 - root.position.y, 2.2 - root.position.y); if (p.distanceTo(headPos) < 0.6 && !h.flat) continue;
       const m = new THREE.Mesh(starGeo, starMat); m.position.copy(p); m.scale.setScalar(0.01); root.add(m); stars.push({ m, t: 0 }); sfx.grab();
@@ -944,7 +1152,7 @@ function update(dt) {
       const p = stars[0].m.position; O.target.copy(p).add(V(0, -0.08, 0));
       if (O.pos.distanceTo(O.target) < 0.07 && stars[0].t > 0.3) { burst(p, 22, GOLD); sfx.chime(caught); root.remove(stars.shift().m); caught++; }
     } else O.target.set(0, 0, 0);
-    if (caught >= STARS) { go('hide'); seek.round = 0; seekTo('grow'); plantTrees(); O.sizeTo = 1.4 * trees[0].k; }
+    if (caught >= goal) { stamp('stars'); if (grown) finishGame('Every star!', name.split(' ')[0] + ' caught them all.'); else startHide(); }
   } else if (state === 'hide') {
     hideAndSeek(dt, hs, clicked, guide, touch);
   } else if (state === 'finale') {
@@ -955,37 +1163,42 @@ function update(dt) {
       if (Math.floor(T / 0.35) > Math.floor((T - dt) / 0.35)) burst(V((O.pos.x > 0 ? -1 : 1) * rand(0.15, 0.4), rand(0.36, 0.52), rand(-0.6, -0.3)), 26, GOLD, 0.35);
     } else if (hunt.phase) nightHunt(dt, hs, clicked, guide, ctrl, touch);
     else {
-      if (T - dt < 6) { setTimeout(() => sfx.hoot(), 1200); if (!trial) met.set(who.code, name); }
-      if (playAgain(dt, hs)) { reset(true); return; }
-      if (!asking && pushed(dusky, dt, hs)) { startHunt(); return; }
-      const pal = freePlay(dt, hs), first = name.split(' ')[0];
-      const carried = hats.find(x => x.by); if (carried) guide(wearAt(carried), 0.8);
-      const squeeze = ctrl ? 'Squeeze the trigger' : 'Pinch';
-      if (asking) caption('Start over?', 'This says goodbye to ' + first + ' and starts with a new egg.', 5);
-      else if (pal === 'carry') caption('Dress up', carried?.slot === 'neck' ? 'Bring the scarf to ' + first + '\'s neck.' : 'Put the ' + (carried?.title ?? 'hat') + ' on ' + first + '\'s head.', 5);
+      if (T - dt < 6) { setTimeout(() => sfx.hoot(), 1200); grown = true; since = 0; menu.later = 24; if (!trial) met.set(who.code, name); }
+      if (next) { begin(next); return; }
+      if (menu.open) { // the owl waits, on the player's hand or in its nest
+        if (buddy && !(buddy.active && buddy.pos.y > headPos.y - 0.62 && buddy.pos.distanceTo(headPos) > 0.14)) buddy = null; O.petTo = 0;
+        if (buddy) O.target.copy(buddy.pos).add(V(0, 0.022, 0)); else O.target.set(0, 0, 0); if (O.pos.length() > 0.7) route(); return;
+      }
+      const pal = freePlay(dt, hs), first = name.split(' ')[0], now = news[0], carried = hats.find(x => x.by); if (carried) { guide(wearAt(carried), 0.8); carried.isNew = false; }
+      const squeeze = ctrl ? 'Squeeze the trigger' : 'Pinch', bored = idle > 20 && activity;
+      if (now) { // a hat was earned: the sign says so for a while
+        if (!now.t) { burst(activity === 'dress' ? now.hat.home : SHELF.middle, 40, GOLD, 0.3); sfx.win(); setTimeout(() => sfx.hoot(), 900); } now.t += dt; if (now.t > 6.5) news.shift();
+      }
+      if (cheer) { cheer.t += dt; if (cheer.t > 6) cheer = null; }
+      if (menu.later && !trial && !now && !O.petTo && !carried) { menu.later = Math.max(0, menu.later - dt); if (!menu.later) { openMenu(); return; } }
+      if (pal === 'carry') caption('Dress up', carried?.slot === 'neck' ? 'Bring the scarf to ' + first + '\'s neck.' : 'Put the ' + (carried?.title ?? 'hat') + ' on ' + first + '\'s head.', 5);
       else if (pal === 'wow') {
         if (tried.prize) caption(...tried.prize.on(first), 5);
         else if (tried === favorite) caption('You found it!', 'The ' + tried.title + ' is ' + first + '\'s favorite!', 5);
-        else caption(tried.slot === 'neck' ? 'So cozy!' : 'Very fancy!', found ? first + ' likes it, but the ' + favorite.title + ' is still the favorite.' : tried.slot === 'neck' ? 'Now, which hat is ' + first + '\'s favorite?' : first + ' likes it, but it is not the favorite. Try another hat!', 5);
-      } else if (news && news.t < 7 && pal !== 'toy' && pal !== 'fetch') { if (branchSize > 0.8) guide(news.hat.home.clone().add(V(0, 0.02, 0)), 1); caption('A new hat!', news.hat.prize.won(first), 5); }
+        else caption(tried.cheer ?? (tried.slot === 'neck' ? 'So cozy!' : 'Very fancy!'), found ? first + ' likes it, but the ' + favorite.title + ' is still the favorite.' : tried.slot === 'neck' ? 'Now, which hat is ' + first + '\'s favorite?' : first + ' likes it, but it is not the favorite. Try another hat!', 5);
+      } else if (now && pal !== 'toy' && pal !== 'fetch') caption('A new hat!', now.hat.prize.won(first) + (activity === 'dress' ? '' : ' Look in the Menu book.'), 5);
       else if (pal === 'toy') caption('Play fetch', touch ? 'Drag the mouse where you like, then let go.' : 'Swing your arm and let go to toss the mouse!', 5);
       else if (pal === 'fetch') caption('Fetch!', 'Go get it, ' + first + '!', 5);
       else if (pal === 'offer') { guide(toy.g.position, 0.8); caption('Take the mouse', squeeze + ' and hold to take it, then toss it.', 5); }
       else if (pal === 'back') caption('Good fetch!', touch ? 'Press and hold in open space, or take the mouse from the owl.' : 'Hold out your hand. ' + first + ' will bring it to you.', 5);
       else if (pal === 'gift') caption('Good fetch, ' + first + '!', touch ? 'Let go to send the owl back to the nest.' : squeeze + ' and hold to take the mouse, then toss it again.', 5);
       else if (pal === 'keep') caption('Again?', touch ? 'Drag the mouse to toss it again.' : 'Take the mouse from ' + first + ' to toss it again.', 5);
+      else if (cheer) caption(cheer.title, cheer.text, 5);
       else if (pal === 'pet') caption(first + ' likes that!', 'Gently does it.', 5);
       else if (pal === 'perch') caption(first + ' likes you!', touch ? 'Let go to send it back to the nest.'
-        : hs.length < 2 ? (ctrl ? 'Squeeze the trigger' : 'Pinch') + ' to send it home. Then reach out and pet it.'
-        : sat < 6 ? 'Try petting it with your other hand.' : (ctrl ? 'Squeeze the trigger' : 'Pinch') + ' or lower your hand to send it home.', 5);
-      else if (T < 13) caption('Meet ' + name + '!', touch ? 'You raised an owl!' : 'You reached, held, pointed and looked around: you know VR now!', 5);
-      else caption('Stay and play', 'Pet ' + first + (touch ? ', drag the toy mouse, ' : ', hold out a hand, toss the mouse, ') + (found ? 'try on hats, ' : 'find its favorite hat, ') + 'or go on a night hunt.', 5);
-      if (!O.petTo && !buddy && !carried && !wow && !asking && !news && toy.mode === 'home' && T > 13 && T < 90) { // show the hats first, then the toy, until each has been tried
-        if (!tried && T < 45) guide(hats[0].g.position.clone().add(V(0, 0.025, 0)), 0.9); else if (!toy.fetched && T < 70) guide(toy.g.position, 0.9); else if (!hunt.done) guide(dusky.g.position, 1.7);
-      }
-      if (news && branchSize > 0.8) { // the new hat pops up on its own twig
-        if (!news.t) { burst(news.hat.home, 40, GOLD, 0.3); sfx.win(); setTimeout(() => sfx.hoot(), 900); } news.t += dt; if (news.t > 25 || news.hat.by || news.hat.worn) news = null;
-        else if (news.t > 7 && !carried && !asking && !wow) guide(news.hat.g.position.clone().add(V(0, 0.02, 0)), 1);
+        : hs.length < 2 ? squeeze + ' to send it home. Then reach out and pet it.'
+        : sat < 6 ? 'Try petting it with your other hand.' : squeeze + ' or lower your hand to send it home.', 5);
+      else if (T < 13 && !activity) caption('Meet ' + name + '!', touch ? 'You raised an owl!' : 'You reached, held, pointed and looked around: you know VR now!', 5);
+      else if (bored || !activity) { caption(bored ? 'Something else?' : 'What next?', how.open, 5); guide(SHELF.middle, 1.35); }
+      else if (activity === 'dress') caption('Dress up', found ? 'Try on anything you like. The ' + favorite.title + ' is the favorite.' : 'Put a hat on ' + first + '. Can you find the favorite?', 5);
+      else caption('Fetch', touch ? 'Drag the toy mouse where you like, then let go.' : 'Grab the toy mouse, swing your arm and let go!', 5);
+      if (!pal && !bored && !now && since > 1.5) { // point out a new hat, or the first thing to try
+        const fresh = hats.find(x => x.isNew && there(x)); if (activity === 'dress' && fresh) guide(fresh.g.position.clone().add(V(0, 0.02, 0)), 1); else if (activity === 'dress' && !tried) guide(hats[0].g.position.clone().add(V(0, 0.025, 0)), 0.9); else if (activity === 'fetch' && !toy.fetched) guide(toy.g.position, 0.9);
       }
       if (idle > 90) reset(true);
     }
@@ -994,32 +1207,32 @@ function update(dt) {
 
 // One round: the owl flies off or vanishes, peeks out of a tree and hoots; the player finds it by looking; it flies to their hand.
 function hideAndSeek(dt, hs, clicked, guide, touch) {
-  const xr = renderer.xr.isPresenting, k = trees[0].k, tree = trees[seek.round % trees.length]; seek.t += dt;
+  const xr = renderer.xr.isPresenting, k = trees[0].k, tree = trees[seek.order[seek.round]], rounds = grown ? HIDES_AGAIN : HIDES, dots = grown ? 5 : 4, looking = grown ? 'Round ' + (seek.round + 1) + ' of ' + rounds : 'Look around'; seek.t += dt;
   const peek = tree.at.clone().addScaledVector(tree.dir, -0.02 * k); peek.y += tree.at.y > headPos.y ? 0.07 * k : 0;
   if (seek.phase === 'grow') {
-    caption('Hide and seek', 'Your owl wants to play! Trees are growing around you.', 4); O.target.set(0, 0, 0);
+    caption('Hide and seek', 'Your owl wants to play! Trees are growing around you.', dots); O.target.set(0, 0, 0);
     if (seek.t > 2.8) seekTo('away');
   } else if (seek.phase === 'away') {
-    if (seek.round === 0) { // first time: just follow it with your eyes
-      caption('Hide and seek', 'Watch the owl. Where is it going?', 4); O.target.copy(peek);
+    if (seek.round === 0 && !grown) { // first time: just follow it with your eyes
+      caption('Hide and seek', 'Watch the owl. Where is it going?', dots); O.target.copy(peek);
       if (O.pos.distanceTo(peek) < 0.08 || seek.t > 5) { rustle(tree); seekTo('seek'); }
     } else {
-      caption('Ready?', 'It is going to hide again...', 4);
+      caption('Ready?', seek.round ? 'It is going to hide again...' : 'It is going to hide...', dots);
       if (seek.t > 1.4) { burst(headAt(), 30, GOLD); sfx.chime(3); O.size = 0; O.pos.copy(peek); O.pos.y -= 0.17 * k; O.vel.set(0, 0, 0); seekTo('seek'); }
     }
   } else if (seek.phase === 'seek') {
-    caption('Look around', !xr ? 'Where is the owl? Tap its tree.' : handheld ? 'Where is the owl? Turn around with your phone to find it.' : 'Where is the owl? Turn your head and listen for the hoot.', 4);
+    caption(looking, !xr ? 'Where is the owl? Tap its tree.' : handheld ? 'Where is the owl? Turn around with your phone to find it.' : 'Where is the owl? Turn your head and listen for the hoot.', dots);
     const up = clamp(Math.sin(seek.t * 2 - 0.6) * 1.8 + 0.7, 0, 1);
     O.pos.copy(peek); O.pos.y -= 0.17 * k * (1 - up * up * (3 - 2 * up)); O.target.copy(O.pos); O.vel.set(0, 0, 0);
     seek.hoot -= dt; if (seek.hoot <= 0) { seek.hoot = 3.14; sfx.hoot(1.5); rustle(tree); }
-    const spot = tree.at.clone().add(V(0, 0.13 * k, 0)), seen = p => xr && gaze.angleTo(p.clone().sub(headPos)) < 0.24;
-    const picked = p => clicked.some(h => new THREE.Ray(h.origin, h.dir).distanceToPoint(p) < 0.2 * k);
+    const spot = tree.at.clone().add(V(0, 0.13 * k, 0)), seen = p => xr && !menu.open && gaze.angleTo(p.clone().sub(headPos)) < 0.24;
+    const picked = p => clicked.some(h => !h.hot && !h.done && new THREE.Ray(h.origin, h.dir).distanceToPoint(p) < 0.2 * k);
     seek.look = seen(spot) ? seek.look + dt : 0;
-    trees.forEach(t => { if (t !== tree) { const p = t.at.clone().add(V(0, 0.13 * k, 0)); if (picked(p)) rustle(t); } });
+    trees.forEach(t => { if (t !== tree && t.sizeTo) { const p = t.at.clone().add(V(0, 0.13 * k, 0)); if (picked(p)) rustle(t); } });
     if (seek.t > 1 && (seek.look > 0.5 || picked(spot))) {
       burst(spot, 35, GOLD); sfx.win(); O.hop = 1; seekTo('found');
       if (xr) bringPanel(tree.dir);
-    } else if (xr && seek.t > HINT_SECONDS) { // a comet of sparkles leads from where they look to the owl
+    } else if (xr && !menu.open && seek.t > HINT_SECONDS + (grown ? 4 : 0)) { // a comet of sparkles leads from where they look to the owl
       if (!seek.trail || seek.trail.u > 1.2) seek.trail = { u: 0, from: gaze.clone() };
       const c = seek.trail; c.u += dt / 1.5;
       if (c.u < 1) { // turn level, never through the player
@@ -1030,51 +1243,45 @@ function hideAndSeek(dt, hs, clicked, guide, touch) {
     }
   } else if (seek.phase === 'found') {
     const h = nearestHand(hs, true), landed = h && O.pos.distanceTo(h.pos) < 0.1;
-    caption(landed ? 'Hello again!' : 'You found it!', landed ? 'It came back to you. Hold still.' : touch ? 'Press and hold in open space. The owl will come to you.' : 'Hold out your hand. The owl will come to you.', 4);
+    caption(landed ? 'Hello again!' : 'You found it!', landed ? 'It came back to you. Hold still.' : touch ? 'Press and hold in open space. The owl will come to you.' : 'Hold out your hand. The owl will come to you.', dots);
     if (h && seek.t > 0.8) O.target.copy(h.pos).add(V(0, 0.022, 0));
     else { O.target.copy(peek).addScaledVector(tree.dir, -0.12 * k).add(V(0, 0.06 * k, 0)); if (xr) guide(headPos.clone().addScaledVector(tree.dir, handheld ? 0.7 : 0.42).add(V(0, handheld ? -0.1 : -0.25, 0)), 1.1); }
     if (landed) { if (!seek.held) sfx.hoot(); seek.held += dt; }
     if (seek.held > FOUND_PERCH_SECONDS || seek.t > 25) { // 25 s: nobody gets stuck here
       seek.round++; burst(headAt(), 20, GOLD); sfx.chime(seek.round + 1);
-      if (seek.round >= HIDES) { endSeek(); go('finale'); sfx.win(); } else seekTo('away');
+      if (seek.round < rounds) seekTo('away'); else { stamp('hide'); if (grown) finishGame('You win!', 'You found ' + name.split(' ')[0] + ' ' + rounds + ' times.'); else { endSeek(); go('finale'); sfx.win(); } }
     }
   }
 }
-const inZone = (b, at) => { const p = b.g.worldToLocal(root.localToWorld(at.clone())); return Math.abs(p.x) < BTN.w / 2 + 0.02 && Math.abs(p.y) < BTN.h / 2 + (asking ? 0.012 : 0.02) && Math.abs(p.z) < 0.06; }; // less room around each button while there are two
+const inZone = (b, at) => { const p = b.g.worldToLocal(root.localToWorld(at.clone())); return Math.abs(p.x) < b.w / 2 + b.slop && Math.abs(p.y) < b.h / 2 + b.slop && Math.abs(p.z) < b.deep; };
 // Closing the fingers moves a hand a little, so a pinch counts for the button the hand was at just before.
-function touches(b, h) { const was = h.down && h.speeds[0]?.[2]; return inZone(b, was && buttons.some(x => x.g.visible && inZone(x, was)) ? was : h.pos); }
-// Returns true once this button has been pressed all the way down.
-function pushed(b, dt, hs) {
-  const slide = z => { b.cap.position.z += (z - b.cap.position.z) * (1 - Math.exp(-30 * dt)); };
-  if (b.going) { b.going -= dt; slide(-0.01); if (b.going > 0) return false; b.going = 0; return true; }
+function touches(b, h) { const was = h.down && h.speeds[0]?.[2]; return inZone(b, was && b.rivals.some(x => inZone(x, was)) ? was : h.pos); }
+// Returns true once this button has been pressed all the way down. mine: nothing else wants the hands right now, as with the open book.
+function pushed(b, dt, hs, mine = false) {
+  const slide = z => { b.cap.position.z += (z - b.cap.position.z) * (1 - Math.exp(-30 * dt)); }; b.hot = false;
+  if (b.going) { b.going -= dt; slide(-b.dip); if (b.going > 0) return false; b.going = 0; return true; }
   b.wait = Math.max(0, b.wait - dt);
-  const local = p => b.g.worldToLocal(root.localToWorld(p.clone())), over = (p, slop) => Math.abs(p.x) < BTN.w / 2 + slop && Math.abs(p.y) < BTN.h / 2 + slop;
-  let hot = false, push = 0;
+  const local = p => b.g.worldToLocal(root.localToWorld(p.clone())), over = (p, slop) => Math.abs(p.x) < b.w / 2 + slop && Math.abs(p.y) < b.h / 2 + slop, middle = O.pos.clone().add(V(0, 0.09 * O.size, 0));
+  let push = 0;
   if (b.out > 0.8) for (const h of hs) {
     const t = local(h.tip);
     // Hands that are busy with the owl, a hat or the toy don't count, even if they happen to point this way.
-    if ((h === buddy && sat) || (h.wait && !asking) || h.done || carrying(h) || h.petting || (!h.flat && (gap(h, O.pos.clone().add(V(0, 0.09 * O.size, 0))) < 0.2 || (nearThing(h) && !inZone(b, h.pos))))) { b.ahead.delete(h); continue; }
-    const o = local(h.origin), d = local(h.origin.clone().add(h.dir)).sub(o), k = (BTN.front - o.z) / d.z, aimed = d.z < 0 && k > 0 && over(o.addScaledVector(d, k), h.flat ? 0.006 : 0.012);
-    const touching = !h.flat && touches(b, h); if (aimed || touching) { hot = h.hot = true; if (h === buddy) buddy = null; } // pointing here is not an invitation to the owl
-    let poked = false; if (!h.flat) { // a fingertip or controller tip that comes from the front and pushes in
-      if (t.z > BTN.front) b.ahead.add(h); else if (!over(t, 0.006)) b.ahead.delete(h); else if (b.ahead.has(h) && t.z > -0.05) { push = Math.max(push, BTN.front - t.z); poked = push > 0.008; }
+    const calling = !mine && h === buddy, perch = calling && sat; // the hand that holds the owl can still point, unless the owl holds out the toy: then a squeeze takes that
+    if (h.done || (!mine && (carrying(h) || h.petting || nearToy(h) || (perch && toy.mode === 'beak') || (!h.flat && !calling && (gap(h, middle) < 0.2 || nearThing(h)) && !inZone(b, h.pos))))) { b.ahead.delete(h); continue; }
+    const o = local(h.origin), d = local(h.origin.clone().add(h.dir)).sub(o), k = (b.front - o.z) / d.z, aimed = d.z < 0 && k > 0 && over(o.addScaledVector(d, k), h.flat ? b.slop / 2 : b.slop);
+    const touching = !h.flat && !perch && touches(b, h); if (aimed || touching) b.hot = h.hot = true;
+    let poked = false; if (!h.flat && !perch) { // a fingertip or controller tip that comes from the front and pushes in
+      const from = b.ahead.get(h); // where it was just before it touched. Sliding across, or passing by on the way down, is not a poke
+      if (t.z > b.front) { if (!from || t.z > b.front + 0.02) b.ahead.set(h, t); } else if (!over(t, b.slop / 2)) b.ahead.delete(h); else if (from && t.z > -0.05 && from.z - t.z > 0.7 * Math.hypot(from.x - t.x, from.y - t.y)) { push = Math.max(push, b.front - t.z); poked = push > 0.008; }
     }
-    if (!b.wait && (poked || (h.down && (aimed || touching)))) { b.going = 0.25; h.done = true; sfx.grab(); }
+    if (!b.wait && (poked || (h.down && (aimed || touching)))) { b.going = 0.25; h.done = true; if (!mine && h === buddy) { buddy = null; h.wait = 3; h.fresh = false; } b.rivals.forEach(x => x.ahead.clear()); sfx.grab(); }
   }
-  slide(-Math.min(push, 0.01)); b.face.emissiveIntensity += ((hot ? 0.45 : 0) - b.face.emissiveIntensity) * (1 - Math.exp(-12 * dt)); return false;
-}
-// "Play again" asks first. Returns true when the player really wants a new egg; no answer means keep playing.
-function playAgain(dt, hs) {
-  hands.forEach(h => { h.hot = false; });
-  if (!asking) { if (pushed(again, dt, hs)) ask(12); return false; }
-  const no = pushed(stay, dt, hs), yes = pushed(newEgg, dt, hs); if (yes) return true;
-  if (!stay.going && !newEgg.going) asking = Math.max(0, asking - dt);
-  if (no || !asking) ask(0); return false;
+  slide(-Math.min(push, b.dip)); b.lit += ((b.hot ? 0.45 : 0) - b.lit) * (1 - Math.exp(-12 * dt)); b.glow(b.lit); return false;
 }
 const DANCE = 2.4; // seconds the owl twirls when it gets its favorite hat
 // Picking up a hat and putting it on the owl. It goes on by itself when it gets close; letting go anywhere else sends it back to the branch.
 const carrying = h => toy.by === h || hats.some(x => x.by === h);
-const nearThing = h => hats.some(x => !x.worn && h.pos.distanceTo(x.g.position) < 0.13) || (toy.mode === 'home' && h.pos.distanceTo(toy.g.position) < 0.13); // probably reaching for a hat or the toy
+const nearThing = h => hats.some(x => !x.worn && there(x) && h.pos.distanceTo(x.g.position) < 0.13) || (toy.mode === 'home' && sizes.fetch > 0.5 && h.pos.distanceTo(toy.g.position) < 0.13); // probably reaching for a hat or the toy
 const wearAt = x => place(wearer(x), x.spot);
 const wornReach = x => x.slot === 'neck' ? 0.06 : 0.085;
 const holdAt = x => x.worn ? place(wearer(x), x.slot === 'neck' ? V(0.016, 0.084, 0.046) : x.spot.clone().add(V(0, 0.016, 0))) : x.g.position.clone().add(V(0, x.slot === 'neck' ? 0 : 0.02, 0)); // where to take hold: a worn scarf by its knot
@@ -1085,9 +1292,9 @@ function dressUp(dt, hs) {
     if (!h.pinch || h.done || carrying(h) || (h === buddy && sat)) continue;
     const reach = x => h.flat ? (x.worn ? 0.022 : 0.045) : x.worn ? (h.down ? wornReach(x) : 0) : h.down ? 0.11 : 0.06;
     if (h.flat && !h.down) continue;
-    let x = hats.filter(x => !x.by && reach(x)).map(x => [grabGap(h, holdAt(x)) / reach(x), x]).sort((a, b) => a[0] - b[0])[0]; x = x && x[0] < 1 ? x[1] : null;
+    let x = hats.filter(x => !x.by && there(x) && reach(x)).map(x => [grabGap(h, holdAt(x)) / reach(x), x]).sort((a, b) => a[0] - b[0])[0]; x = x && x[0] < 1 ? x[1] : null;
     if (!x && h.down && !h.flat && gap(h, owlAt) > 0.22) { // or point at one
-      const aim = x => new THREE.Ray(h.origin, h.dir).distanceToPoint(holdAt(x)); x = hats.filter(x => !x.by && !x.worn).toSorted((a, b) => aim(a) - aim(b))[0]; if (x && aim(x) > 0.05) x = null;
+      const aim = x => new THREE.Ray(h.origin, h.dir).distanceToPoint(holdAt(x)); x = hats.filter(x => !x.by && !x.worn && there(x)).toSorted((a, b) => aim(a) - aim(b))[0]; if (x && aim(x) > 0.05) x = null;
     }
     if (x) { x.away = !x.worn; takeOff(x); x.by = h; h.petting = false; if (h === buddy) buddy = null; sfx.grab(); }
   }
@@ -1096,12 +1303,11 @@ function dressUp(dt, hs) {
     if (far > 0.13) x.away = true; // one just taken off has to leave the owl before it goes back on
     if (!let_go) x.g.position.lerp(h.pos, 1 - Math.exp(-25 * dt));
     if (let_go ? far < (h.flat ? 0.07 : 0.15) : x.away && far < (h.flat ? 0.05 : 0.085)) {
-      putOn(x); tried = x; const best = x === favorite; wow = best ? 6 : 4.5; h.wait = 3; h.fresh = false; h.done = h.pinch; O.hop = best ? 1 : 0.6;
+      putOn(x); tried = x; x.isNew = false; stamp('dress'); const best = x === favorite; wow = best ? 6 : 4.5; h.wait = 3; h.fresh = false; h.done = h.pinch; O.hop = best ? 1 : 0.6;
       if (best) { found = true; O.dance = DANCE; sfx.win(); setTimeout(() => sfx.hoot(), 700); setTimeout(() => sfx.hoot(), 1500); } else { sfx.chime(hats.indexOf(x)); setTimeout(() => sfx.coo(), 350); }
       burst(headAt().add(V(0, 0.09 * O.size, 0)), best ? 45 : 12, best ? [...PINK, ...GOLD] : GOLD, best ? 0.4 : 0.2);
     } else if (let_go) x.by = null;
   }
-  for (const h of hands) if (!h.pinch) h.done = false;
   return hats.find(x => x.by) ?? null;
 }
 function enjoy(petter, middle, dt) { // the owl likes being stroked
@@ -1118,7 +1324,7 @@ function freePlay(dt, hs) {
     if (!h.active || h === buddy || carrying(h) || (h.flat && !h.pinch)) h.petting = false;
     else if (h.flat) h.petting = h.petting || (h.down && near(h) < 0.1);
     else {
-      let pets = near(h) < (h.petting ? 0.21 : 0.16) && !O.flying && h.wait < 2;
+      let pets = near(h) < (h.petting ? 0.21 : 0.16) && !O.flying && h.wait < 2 && (h.petting || !inZone(cover, h.pos));
       h.atToy = nearToy(h) ? h.atToy + dt : 0; h.atOwl = pets ? h.atOwl + dt : 0;
       if (toy.mode === 'beak') pets = pets && (h.petting ? h.atToy < 0.35 || h.atToy > 3 : nearToy(h) ? h.atToy > 3 : h.atOwl > 0.5); // is this hand here for the toy, or to pet?
       h.petting = pets;
@@ -1128,31 +1334,32 @@ function freePlay(dt, hs) {
   const petter = hs.find(h => h.petting), offering = !petter && hs.some(h => h !== buddy && nearToy(h) && !h.wait);
   O.still = offering;
   // Perching: a raised hand keeps the owl. To call it, the hand must also be held still, away from the nest (or it is probably reaching to pet).
-  const offered = h => h.active && !h.petting && h.pos.distanceTo(headPos) > (h === buddy ? 0.14 : 0.22) && gap(h, btnPos) > 0.11 && (h.flat ? h.pinch : h.pos.y > headPos.y - 0.58);
-  const calls = h => offered(h) && !carrying(h) && !h.done && !h.hot && !asking && (h.flat || !nearThing(h)) && (h.flat || (h.fresh && h.wait === 0 && h.still > 0.4 && h.park < 3 && h.pos.y > headPos.y - 0.5 && near(h) > 0.22));
+  const offered = h => h.active && !h.petting && h.pos.distanceTo(headPos) > (h === buddy ? 0.14 : 0.22) && gap(h, SHELF.middle) > 0.1 && (h.flat ? h.pinch : h.pos.y > headPos.y - 0.58);
+  const reading = h => h.hot && h.aims < 1.5; // pointing at the book: the owl waits a moment
+  const calls = h => offered(h) && !carrying(h) && !h.done && !reading(h) && (h.flat || !nearThing(h)) && (h.flat || (h.fresh && h.wait === 0 && h.still > 0.4 && h.park < 3 && h.pos.y > headPos.y - 0.5 && near(h) > 0.22));
   // Going home: lower the hand, or squeeze anything. A seated lap can be as high as a held-out hand, so lowering is measured from where the owl landed.
   const aboard = b => O.pos.distanceTo(b.pos) < (O.flying ? 0.1 : 0.25); // it may sit a little off a hand held close to the player's face
   if (buddy) {
     const b = buddy;
     if (aboard(b)) { if (!sat) satY = b.pos.y; sat += dt; }
     if (sat && !b.pinch) armed = true; // a button held since before the landing doesn't count
-    const squeezed = armed && sat > 0.8 && b.hold > (isController(b) ? 0 : 0.4); // bare hands often pinch for a moment by accident
+    const squeezed = armed && sat > (toy.mode === 'beak' ? 0.15 : 0.8) && b.hold > (isController(b) ? 0 : 0.4); // bare hands often pinch for a moment by accident
     const lowered = sat && b.pos.y < Math.min(satY - 0.15, headPos.y - 0.35);
     if (!b.flat && squeezed && toy.mode === 'beak') { takeToy(b); b.wait = 3; b.fresh = false; } // the same squeeze takes the toy, ready for another toss
     else if (!b.flat && (squeezed || lowered || b.park > 8)) { buddy = null; b.wait = 3; b.fresh = false; }
-    else if (!offered(b)) buddy = null; // e.g. hand tracking lost for a moment: it may come straight back
+    else if (!offered(b) || (!sat && reading(b))) buddy = null; // e.g. hand tracking lost for a moment: it may come straight back
   }
   // After sending the owl home, a hand has to move somewhere new before it calls the owl again, so a resting hand doesn't.
   for (const h of hands) {
     h.wait = Math.max(0, h.wait - dt);
     if (h.wait > 2) h.spot.copy(h.pos); else if (!h.fresh && h.active && h.pos.distanceTo(h.spot) > 0.15) h.fresh = true;
   }
-  const waits = h => toy.mode === 'beak' && toy.due && offered(h) && !carrying(h) && !asking && (h.flat || (h.still > 0.25 && h.pos.y > headPos.y - 0.5)); // waiting for the owl to bring the toy
+  const waits = h => toy.mode === 'beak' && toy.due && offered(h) && !carrying(h) && !reading(h) && (h.flat || (h.still > 0.25 && h.pos.y > headPos.y - 0.5)); // waiting for the owl to bring the toy
   if (!buddy && !petter && !away) { buddy = hs.find(waits) ?? hs.find(calls) ?? null; sat = 0; armed = false; }
   if (buddy) O.target.copy(buddy.pos).add(V(0, 0.022, 0)); else if (!petter || hadBuddy) O.target.set(0, 0, 0);
   if (toy.mode === 'down') O.target.copy(toy.stand); if (toy.mode === 'down' || O.pos.length() > 0.7) route();
   const landed = buddy && aboard(buddy);
-  O.petTo = petter ? 1 : 0; idle = petter || buddy || carried || wow || asking || toy.mode !== 'home' ? 0 : idle + dt;
+  O.petTo = petter ? 1 : 0; idle = petter || buddy || carried || wow || toy.mode !== 'home' ? 0 : idle + dt;
   enjoy(petter, middle, dt);
   return carried ? 'carry' : toy.by ? 'toy' : away ? 'fetch' : wow ? 'wow' : petter ? 'pet' : offering ? 'offer' : toy.mode === 'beak' ? (landed ? 'gift' : toy.due ? 'back' : 'keep') : landed ? 'perch' : null;
 }
@@ -1167,10 +1374,10 @@ function cutByWindow(on) {
   else swaps.splice(0).forEach(([o, m]) => { o.material = m; });
 }
 function warmUp() { // gets the graphics card ready while the owl does its victory loop, so opening the window doesn't make the picture stutter
-  cutByWindow(true); try { renderer.compileAsync(scene, camera).catch(() => {}); } catch { /* it gets ready later instead */ } cutByWindow(false);
+  cutByWindow(true); try { renderer.compileAsync(scene, camera).catch(() => {}); } catch { /* it gets ready later instead */ } cutByWindow(false); drawBook();
 }
 function startHunt() {
-  if (toy.mode !== 'home') toyMode('home'); toy.by = null; toy.due = false; hats.forEach(x => { x.by = null; }); buddy = null; wow = O.petTo = 0; hands.forEach(h => { h.petting = false; h.wait = 0; });
+  activity = 'hunt';   if (toy.mode !== 'home') toyMode('home'); toy.by = null; toy.due = false; hats.forEach(x => { x.by = null; }); buddy = null; wow = O.petTo = 0; hands.forEach(h => { h.petting = false; h.wait = 0; });
   Object.assign(hunt, { round: 0, order: shuffled(PREY), spots: [...shuffled(SPOTS.slice(0, 3)).slice(0, HUNTS - 1), pick(SPOTS.slice(3))], eye: null, hand: null, ride: null, prey: null });
   if (renderer.xr.isPresenting) { // on the far side of the nest, at about eye level, with the sign over its top edge
     const way = headPos.clone().negate().setY(0); if (way.length() < 0.25 || way.length() > 1.2) way.copy(gaze).setY(0); if (way.length() < 0.1) way.set(0, 0, -1); way.normalize();
@@ -1182,19 +1389,19 @@ function startHunt() {
 function endHunt() { // the hats, the toy and the buttons come back. The owl is in its nest, or still on the player's hand
   const h = hunt.hand; hunt.phase = hunt.eye = hunt.hand = hunt.ride = null; hunt.done++; idle = 0; hands.forEach(x => { x.wait = 1.9; x.fresh = false; x.spot.copy(x.pos); }); hang(NEST_SIGN, 0, 1);
   if (h && O.pos.distanceTo(h.pos) < 0.25) { buddy = h; sat = 1; satY = h.pos.y; armed = false; }
-  if (hunt.round) earn('detective hat');
+  if (hunt.round) { earn('detective hat'); stamp('hunt'); } activity = null; since = 0; menu.later = next || menu.later < 0 ? 0 : 3;
 }
 function nextPrey() { hunt.prey = hunt.order[hunt.round % PREY.length]; hunt.home.copy(inMeadow(hunt.spots[hunt.round])); Object.assign(hunt, { clue: 0.6, miss: 0, eye: null, held: 0 }); huntTo('listen'); }
 function ride(points) { const c = new THREE.CatmullRomCurve3(points, false, 'centripetal'); hunt.ride = { c, t: 0, time: Math.max(0.9, c.getLength() / (1.55 * Math.max(0.6, night.scale.x))) }; }
 const gate = (z, x = 0) => intoRoom(V(clamp(x * 0.12, -0.15, 0.15), -0.12, z)); // through the middle of the window
 function nightHunt(dt, hs, clicked, guide, ctrl, touch) {
   const first = name.split(' ')[0], p = hunt.prey, middle = O.pos.clone().add(V(0, 0.09 * O.size, 0)), squeeze = pointing ? 'pinch' : touch ? 'tap' : ctrl ? 'squeeze the trigger' : 'pinch', calm = ['open', 'listen', 'eat', 'dawn', 'close'].includes(hunt.phase); hunt.t += dt; idle = 0; mark.visible = false;
-  hands.forEach(h => { h.hot = false; h.wait = Math.max(0, h.wait - dt); if (!h.pinch) h.done = false; });
+  hands.forEach(h => { h.wait = Math.max(0, h.wait - dt); });
   if (['listen', 'back', 'eat'].includes(hunt.phase)) { if (pushed(leave, dt, hs)) { hunt.eye = hunt.hand = null; huntTo('close'); } } else pushed(leave, dt, []);
   // The hand it sits on. While something rustles, only the hand it already sits on counts, or it would fly to every hand that points.
   if (hunt.hand && !(hunt.hand.active && hunt.hand.pos.y > headPos.y - 0.62 && hunt.hand.pos.distanceTo(headPos) > 0.14)) hunt.hand = null;
   const rest = () => { if (hunt.hand) O.target.copy(hunt.hand.pos).add(V(0, 0.022, 0)); else O.target.copy(intoRoom(PERCH_AT.clone())); };
-  for (const h of hands) h.petting = !touch && calm && h.active && h !== hunt.hand && !O.flying && !h.hot && gap(h, middle) < (h.petting ? 0.21 : 0.16);
+  for (const h of hands) h.petting = !touch && calm && !menu.open && h.active && h !== hunt.hand && !O.flying && !h.hot && gap(h, middle) < (h.petting ? 0.21 : 0.16);
   const petter = hs.find(h => h.petting); O.petTo = petter ? 1 : 0; enjoy(petter, middle, dt);
   if (hunt.phase === 'open') {
     caption('Night hunt', 'It is getting dark. A window opens to the meadow...', 5); rest();
@@ -1317,7 +1524,7 @@ function animateOwl(dt) {
   feet.forEach(f => { f.rotation.x = O.flying ? 0.9 : 0; });
   // Head follows a held grasshopper or hat, otherwise the player, as far as it can comfortably turn. Beyond that it looks ahead.
   O.watch.lerp(headPos, 1 - Math.exp(-5 * dt)); // smoothed, so it doesn't nod along with every step
-  const held = hoppers.find(b => b.by) ?? hats.find(x => x.by) ?? (['held', 'air', 'down'].includes(toy.mode) ? toy : null), aim = (hunt.eye ?? (held ? held.g.position : O.watch)).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
+  const held = hoppers.find(b => b.by) ?? hats.find(x => x.by) ?? (['held', 'air', 'down'].includes(toy.mode) ? toy : menu.open && menu.t < 0.6 ? { g: book } : null), aim = (hunt.eye ?? (held ? held.g.position : O.watch)).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
   const side = Math.atan2(aim.x, aim.z); O.watching = Math.abs(side) < (O.watching ? 1.35 : 1.05);
   const hy = O.watching ? clamp(side, -1.05, 1.05) : 0, hp = O.watching ? clamp(-Math.atan2(aim.y, Math.hypot(aim.x, aim.z)), -0.5, 0.4) : 0, hk = 1 - Math.exp(-6 * dt);
   head.rotation.y += clamp((hy - head.rotation.y) * hk, -1.8 * dt, 1.8 * dt); head.rotation.x += (hp - body.rotation.x * 0.7 - head.rotation.x) * hk;
@@ -1411,7 +1618,7 @@ function endTrial() { // the results wait on the page for when the headset view 
     ...done.map((d, i) => { const r = rating(d.gaps, rate); return `${i + 1}. ${d.title}: ${r.speed.toFixed(0)} per second, ${(r.late * 100).toFixed(0)}% late, ${(d.busy * 1000).toFixed(1)} ms`; })].join('\n') : 'The smoothness test stopped before the first result.';
 }
 let last = 0;
-const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateButtons(dt); animateToy(dt); animateNight(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
+const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateMenu(dt); animateLeave(); animateToy(dt); animateNight(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
 renderer.setAnimationLoop((t, frame) => {
   const began = performance.now(), gone = (t - last) / 1000, dt = Math.min(0.05, gone || 0.016); last = t;
   step(dt); movePanel(dt); if (atStart !== (state === 'ready')) greet();
@@ -1436,7 +1643,7 @@ async function check() {
   else note.textContent = 'Preview mode. To play in your room, open this page in the web browser on your headset.';
 }
 check();
-const begin = async test => {
+const enterGame = async test => {
   audioOn(); enter.disabled = testing.disabled = true;
   try {
     const s = await navigator.xr.requestSession(mode, { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
@@ -1449,5 +1656,5 @@ const begin = async test => {
     ? 'The game needs permission to use your room and your hands. Press start again and choose Allow. If nothing asks you, allow it in the browser\'s settings for this site.'
     : 'Could not start: ' + e.message; }
 };
-enter.onclick = () => begin(false); testing.onclick = () => begin(true);
-window.__owl = { sfx, who, met, encode, decode, newOwl, earn, reset, FAVORITES, get news() { return news; }, get returning() { return returning; }, get branchSize() { return branchSize; }, step, go, egg, hunt, night, view, startHunt, PREY, SPOTS, dusky, leave, mark, flies, dusk, air, sun, moonPos, PERCH_AT, get swapped() { return swaps.length; }, get panelScale() { return panel.scale.x; }, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, button: again.g, buttons, eggPos, toy, get asking() { return asking; }, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, branch, owl, dressOwl, OWL_COLORS, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
+enter.onclick = () => enterGame(false); testing.onclick = () => enterGame(true);
+window.__owl = { sfx, who, met, encode, decode, newOwl, earn, reset, FAVORITES, sizes, boughs, menu, book, cover, tiles, sure, keep, shut, stamps, stamp, SHELF, openMenu, closeMenu, begin, play, stopGame, there, GAMES, get grown() { return grown; }, get activity() { return activity; }, get news() { return news; }, get returning() { return returning; }, step, go, egg, hunt, night, view, startHunt, PREY, SPOTS, leave, mark, flies, dusk, air, sun, PERCH_AT, get swapped() { return swaps.length; }, get panelScale() { return panel.scale.x; }, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, toy, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, owl, dressOwl, OWL_COLORS, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, mouthAt, camera, V };
