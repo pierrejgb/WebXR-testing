@@ -4,9 +4,11 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 /* ---------- Settings that are safe to tweak ---------- */
 const HOPPERS = 3, STARS = 5, WARM_SECONDS = 5, PERCH_SECONDS = 4;
 const HIDES = 3, FOUND_PERCH_SECONDS = 2.5, HINT_SECONDS = 6; // hide-and-seek: rounds, time on the hand after each find, wait before sparkles show the way
+const FETCHES = 2; // how many times the owl brings the toy mouse before it earns its graduation cap
 const REACH_NEAR = 0.44, REACH_FAR = 0.55; // meters from the player to the nest: short or seated players, tall standing players
 const GRAB_FRESH = 0.16, GRAB_HELD = 0.08, GRAB_AIM = 0.07, FEED_RADIUS = 0.08; // how forgiving grasshopper grabbing and feeding are
-// Owl colors as [dark, main, light]. Each new egg gets the next one in a shuffled order. Add, change or remove lines freely.
+// Owl colors as [dark, main, light]. Each new egg gets the next one in a shuffled order. Add new ones at the end (16 at most): the links to
+// people's owls count lines, so moving or removing one gives some of those owls another color. The same goes for the names below.
 const OWL_COLORS = [
   [0x35477a, 0x5f7bb5, 0x93aadf], // blue
   [0x1f5a5c, 0x3f9a94, 0x86cfc4], // teal
@@ -15,7 +17,7 @@ const OWL_COLORS = [
   [0x5a3420, 0x9a6540, 0xcfa077], // brown
   [0x3d4254, 0x7f889c, 0xbcc5d8], // silver
 ];
-// Toy mouse colors as [body, ears and tail]. Each new game gets the next pair in a shuffled order.
+// Toy mouse colors as [body, ears and tail]. Every owl has its own.
 const TOY_COLORS = [
   [0xff5fa2, 0xffe066], // pink and yellow
   [0x21b8c4, 0xff8a3d], // turquoise and orange
@@ -25,7 +27,7 @@ const TOY_COLORS = [
   [0xf0483e, 0xfff1da], // red and cream
 ];
 const TOSS_NEAR = 0.8, TOSS_FAR = 2.2; // meters from the player: how far the toy mouse goes, from a gentle drop to a strong throw
-// Every owl gets a first name (one word) and a last name. Add or remove any you like.
+// Every owl gets a first name (one word) and a last name. Add new ones at the end (up to 256 first names and 512 last names).
 const NAMES_A = ['Biscuit', 'Pickle', 'Waffle', 'Juniper', 'Pebble', 'Mango', 'Clover', 'Noodle', 'Maple', 'Ziggy', 'Pumpkin', 'Dumpling', 'Tater', 'Olive', 'Crouton', 'Peanut', 'Mochi', 'Nugget', 'Sprout', 'Truffle',
   'Button', 'Acorn', 'Pretzel', 'Figgy', 'Doodle', 'Gizmo', 'Bramble', 'Hazel', 'Sprinkles', 'Turnip', 'Bubbles', 'Churro', 'Marshmallow', 'Fern', 'Tofu', 'Professor', 'Captain', 'Kiwi', 'Snickerdoodle', 'Muffin'];
 const NAMES_B = ['McHoots', 'Comet', 'Moonbeam', 'Thunder', 'Whisper', 'Starling', 'Drizzle', 'Lantern', 'Tumble', 'Hootington', 'Featherbottom', 'Fluffington', 'Von Hoot', 'Owlsworth', 'Beaksley', 'Wingfield', 'Nightfeather', 'Puddlejump',
@@ -228,11 +230,35 @@ function dressOwl(hexes) {
   dyes.forEach(({ g, fixed, dyed }) => { const out = g.attributes.color; for (let i = 0; i < fixed.length; i++) { const j = i - i % 3; out.array[i] = fixed[i] + dyed[j] * c[0][i % 3] + dyed[j + 1] * c[1][i % 3] + dyed[j + 2] * c[2][i % 3]; } out.needsUpdate = true; });
   lidMat.color.set(hexes[1]).lerp(new THREE.Color(hexes[2]), 0.25); spotMat.color.set(hexes[2]); // the egg's spots hint at who is inside
 }
-let deck = [], worn = null; // shuffled, so no color repeats until all have been seen
-function nextColor() {
-  if (!deck.length) { deck = OWL_COLORS.map(c => [Math.random(), c]).sort((a, b) => a[0] - b[0]).map(c => c[1]); if (deck.length > 1 && deck[0] === worn) deck.push(deck.shift()); }
-  worn = deck.shift(); dressOwl(worn);
+
+/* ---------- Whose egg is this? ---------- */
+// Every owl has a code in the page's address, such as ?owl=K7RFX. It stands for the owl's color, name and favorite hat, so the same address always
+// brings back the same owl. Nothing is saved anywhere. The code leaves out vowels and look-alikes such as 0 and O, so it can be written down.
+const FAVORITES = ['party hat', 'top hat', 'flower crown']; // hats that can be an owl's favorite. Add new ones at the end (8 at most).
+const LETTERS = '23456789BCDFGHJKLMNPQRSTVWXZ', ROOM = 2 ** 24, MIX = 10368889, UNMIX = 11764425, SHIFT = 7654321; // mixed up, so owls with similar codes are nothing alike
+const who = { code: '', color: 0, hat: 0, first: 0, last: 0 }, met = new Map(); // met: the owls raised since the page was opened, as code -> name
+let returning = false; // true when somebody came back with an owl's address
+const nameOf = w => NAMES_A[w.first % NAMES_A.length] + ' ' + NAMES_B[w.last % NAMES_B.length];
+function encode(w) {
+  let n = ((w.color + 16 * (w.hat + 8 * (w.first + 256 * w.last))) * MIX + SHIFT) % ROOM, code = '';
+  for (let i = 0; i < 5; i++) { code = LETTERS[n % 28] + code; n = Math.floor(n / 28); } return code;
 }
+function decode(code) { // the owl behind a code, or null if there is no such code
+  let n = 0; for (const c of code) { const d = LETTERS.indexOf(c); if (d < 0) return null; n = n * 28 + d; } if (code.length !== 5 || n >= ROOM) return null;
+  n = (n - SHIFT + ROOM) % ROOM * UNMIX % ROOM; return { code, color: n % 16, hat: Math.floor(n / 16) % 8, first: Math.floor(n / 128) % 256, last: Math.floor(n / 32768) };
+}
+let deck = []; // shuffled, so no color repeats until all have been seen
+function newOwl() {
+  if (!deck.length) { deck = OWL_COLORS.map((c, i) => [Math.random(), i]).sort((a, b) => a[0] - b[0]).map(c => c[1]); if (deck.length > 1 && deck[0] === who.color % OWL_COLORS.length) deck.push(deck.shift()); }
+  const any = a => Math.floor(Math.random() * a.length); Object.assign(who, { color: deck.shift(), hat: any(FAVORITES), first: any(NAMES_A), last: any(NAMES_B) }); who.code = encode(who); returning = false;
+  const others = location.search.slice(1).split('&').filter(x => x && !/^owl=/i.test(x)); // such as ?fps
+  try { history.replaceState({ egg: true }, '', '?' + [...others, 'owl=' + who.code].join('&') + location.hash); } catch { /* the address stays as it is, for example inside another page */ }
+}
+{
+  const owl = decode((new URLSearchParams(location.search).get('owl') ?? '').trim().toUpperCase());
+  if (owl) { Object.assign(who, owl); returning = !history.state?.egg; } else newOwl(); // reloading the page is not coming back
+}
+
 const O = { pos: V(), vel: V(), target: V(), look: V(0, 0.2, 1), size: 0, sizeTo: 0, grow: 0, growTo: 0, yaw: 0, flap: 0, blink: 2, hop: 0, dance: 0, chew: 0, flying: false, pet: 0, petTo: 0, lean: 1, fan: 0, face: 0, turn: 0, watch: V(0, 0.3, 0.65), watching: true, noticed: false };
 const headAt = () => O.pos.clone().add(V(0, 0.115 * O.size, 0));
 const mouthAt = (part = beak) => part.getWorldPosition(V()).sub(root.position).applyAxisAngle(V(0, 1, 0), -root.rotation.y);
@@ -313,11 +339,11 @@ function animateButtons(dt) {
 
 /* ---------- Dressing up: hats and a scarf on a little branch, for free play after the ending ---------- */
 // Each one is modeled where the owl wears it: hats around the top of the head (between the ear tufts), the scarf around the neck.
-const hats = [], coral = mat(0xe8604c), butter = mat(0xffd978), mint = mat(0x58c4ae), ink = mat(0x2b2a3a, { roughness: 0.6 }), cloth = mat(0xfff1da), leaf = mat(0x6fae5c), petal = mat(0xf59ab5);
+const hats = [], coral = mat(0xe8604c), butter = mat(0xffd978), mint = mat(0x58c4ae), ink = mat(0x2b2a3a, { roughness: 0.6 }), cloth = mat(0xfff1da), leaf = mat(0x6fae5c), petal = mat(0xf59ab5), gown = mat(0x1f6b4c), tweed = mat(0xc39a66), tweedDark = mat(0x8f6a43);
 const bead = new THREE.SphereGeometry(1, 12, 9), dot = new THREE.SphereGeometry(1, 8, 6), leaves = new THREE.SphereGeometry(1, 22, 15), HAT_SCALE = 1.4; // the grown owl's size, so nothing changes size when it is put on
-function addHat(title, slot, spot, turn, home, make) { // slot: 'head' or 'neck'; home: its place on the branch
+function addHat(title, slot, spot, turn, home, make, prize = null) { // slot: 'head' or 'neck'; home: its place on the branch; prize: what the sign says about a hat the owl has to earn
   const g = new THREE.Group(); make(g); fuse(g); g.visible = false; root.add(g);
-  hats.push({ g, title, slot, spot: V(...spot), turn: new THREE.Euler(...turn), home: V(...home), by: null, worn: false, away: true });
+  hats.push({ g, title, slot, spot: V(...spot), turn: new THREE.Euler(...turn), home: V(...home), by: null, worn: false, away: true, prize, got: !prize });
 }
 addHat('party hat', 'head', [0, 0.0585, 0.001], [-0.08, 0, 0.1], [-0.185, 0.0, 0.135], g => {
   for (let i = 0; i < 5; i++) mesh(new THREE.CylinderGeometry(0.0172 * (1 - (i + 1) / 5.4), 0.0172 * (1 - i / 5.4), 0.0082, 24), i % 2 ? butter : mint, g, [0, 0.0041 + i * 0.0082, 0]);
@@ -343,6 +369,22 @@ addHat('scarf', 'neck', [0, 0.0875, 0.001], [0.1, 0, 0], [-0.25, 0.212, -0.01], 
   [[0.0115, 0.2], [0.0205, -0.12]].forEach(([x, lean], n) => { for (let i = 0; i < 5; i++) { // two striped ends
     const d = 0.008 + i * 0.0072; mesh(bead, (i + n) % 2 ? coral : cloth, g, [x - Math.sin(lean) * d, -d, 0.0475 - i * i * 0.00022 + (i ? 0.0012 : 0)], [0.0072, 0.0052, 0.003], [0, 0.3 * (n ? 1 : 0.4), -lean]); } });
 });
+// Hats the owl earns. They are never its favorite, because they aren't there from the start.
+addHat('graduation cap', 'head', [0, 0.056, -0.001], [-0.12, 0, 0.07], [0.285, 0.272, -0.03], g => {
+  mesh(new THREE.CylinderGeometry(0.0195, 0.0215, 0.012, 28), gown, g, [0, 0.005, 0]); mesh(new THREE.CylinderGeometry(0.0219, 0.0219, 0.003, 28), butter, g, [0, 0.0008, 0]);
+  mesh(new THREE.BoxGeometry(0.052, 0.0026, 0.052), gown, g, [0, 0.0122, 0], [1, 1, 1], [0, Math.PI / 4, 0]); mesh(bead, butter, g, [0, 0.0142, 0], [0.0032, 0.0018, 0.0032]);
+  limb(g, [0, 0.0145, 0], [0.0165, 0.0142, 0.0185], 0.001, 0.001, butter); limb(g, [0.0165, 0.0142, 0.0185], [0.0172, 0.001, 0.0198], 0.001, 0.001, butter); // the tassel
+  mesh(bead, butter, g, [0.0172, 0.0005, 0.0198], [0.0025, 0.0025, 0.0025]); mesh(new THREE.CylinderGeometry(0.0018, 0.0039, 0.0115, 10), butter, g, [0.0172, -0.0062, 0.0198]);
+}, { won: n => n + ' finished fetch school! Try on the graduation cap.', on: n => ['So smart!', n + ' is top of the class.'] });
+addHat('detective hat', 'head', [0, 0.0535, -0.001], [-0.1, 0, -0.06], [-0.345, 0.098, 0.06], g => {
+  const dome = (i, m) => mesh(new THREE.SphereGeometry(1, 6, 10, i * Math.PI / 4, Math.PI / 4, 0, Math.PI / 2), m, g, [0, 0.001, 0], [0.0255, 0.0245, 0.027]);
+  for (let i = 0; i < 8; i++) dome(i, i % 2 ? tweed : tweedDark);
+  mesh(new THREE.CylinderGeometry(0.0262, 0.0262, 0.0036, 32), tweedDark, g, [0, 0.0018, 0], [1, 1, 1.055]);
+  [1, -1].forEach(s => { mesh(leaves, tweed, g, [0, 0.0006, s * 0.0275], [0.0195, 0.0021, 0.0165], [s * 0.2, 0, 0]); mesh(leaves, tweedDark, g, [s * 0.0215, 0.0135, 0], [0.0042, 0.0125, 0.0125], [0, 0, s * 0.5]); }); // a brim in front and behind, and ear flaps
+  [1, -1].forEach(s => { mesh(bead, coral, g, [s * 0.0062, 0.0262, 0.0005], [0.0062, 0.0028, 0.0036], [0, 0, s * 0.35]); limb(g, [s * 0.002, 0.0262, 0.001], [s * 0.0065, 0.0228, 0.0085], 0.0013, 0.0017, coral); }); mesh(bead, coral, g, [0, 0.0262, 0.0008], [0.0027, 0.0027, 0.0027]);
+}, { won: n => n + ' is a master hunter! Try on the detective hat.', on: n => ['Case closed!', 'No moth can hide from ' + n + '.'] });
+let news = null; // the hat that was just earned, until the sign has said so
+function earn(title) { const hat = hats.find(x => x.title === title); if (!hat.got) { hat.got = true; news = { hat, t: 0 }; } }
 const branch = new THREE.Group(); branch.visible = false; root.add(branch); let branchSize = 0;
 {
   const wood = mat(0x7a553f), path = [[-0.12, -0.12, 0.05], [-0.19, -0.055, 0.07], [-0.235, 0.04, 0.045], [-0.245, 0.13, 0.01], [-0.25, 0.212, -0.01]];
@@ -353,6 +395,11 @@ const branch = new THREE.Group(); branch.visible = false; root.add(branch); let 
   limb(branch, path[1], [-0.185, 0.004, 0.135], 0.006, 0.0035, wood); limb(branch, path[2], [-0.262, 0.064, 0.085], 0.005, 0.0035, wood); limb(branch, path[2], [-0.215, 0.138, 0.03], 0.005, 0.003, wood);
   limb(branch, [-0.25, 0.212, -0.01], [-0.296, 0.27, 0.022], 0.005, 0.0045, wood); limb(branch, [-0.296, 0.27, 0.022], [-0.314, 0.312, 0.05], 0.0045, 0.0045, wood); // the night hunt button's stand
   [[-0.2, -0.005, 0.055, 0.6], [-0.257, 0.11, 0.02, -0.8], [-0.234, 0.172, 0.005, 0.5]].forEach(([x, y, z, r]) => mesh(ball, leaf, branch, [x, y, z], [0.013, 0.003, 0.007], [0.5, 0, r])); fuse(branch);
+  hats.filter(x => x.prize).forEach(x => { // a twig that grows once the hat is earned
+    const right = x.home.x > 0, from = right ? [0.226, 0.12, 0.003] : [-0.226, 0.018, 0.05], bend = right ? [0.272, 0.2, -0.02] : [-0.302, 0.04, 0.062], to = x.home.clone().add(V(0, 0.004, 0)).toArray();
+    x.twig = new THREE.Group(); x.twig.visible = false; x.twig.position.set(...from); root.add(x.twig); const at = p => p.map((v, i) => v - from[i]);
+    limb(x.twig, at(from), at(bend), 0.0055, 0.0045, wood); limb(x.twig, at(bend), at(to), 0.0045, 0.0035, wood); mesh(ball, wood, x.twig, at(bend), [0.0046, 0.0046, 0.0046]); mesh(ball, leaf, x.twig, at(bend.map((v, i) => v + [0.012, 0.004, 0.004][i] * (right ? 1 : -1))), [0.012, 0.003, 0.0065], [0.4, 0, right ? 0.5 : -0.4]); fuse(x.twig);
+  });
 }
 const wearer = hat => hat.slot === 'head' ? head : body;
 const place = (parent, p) => root.worldToLocal(parent.localToWorld(p.clone())); // a point on the owl, in game space
@@ -365,8 +412,9 @@ function animateHats(dt) {
   const k = 1 - Math.exp(-6 * dt); branchSize += ((state === 'finale' && T > 6 && !hunt.phase ? 1 : 0) - branchSize) * (1 - Math.exp(-3 * dt)); // the branch grows out of the stump
   branch.visible = branchSize > 0.02; branch.scale.setScalar(Math.max(0.001, branchSize)); branch.position.set(-0.12, -0.12, 0.05).multiplyScalar(1 - branchSize);
   hats.forEach((x, i) => {
-    x.g.visible = branch.visible || x.worn; if (x.worn) return;
-    x.g.scale.setScalar(THREE.MathUtils.lerp(x.g.scale.x, HAT_SCALE * Math.max(0.001, branchSize), k)); x.g.quaternion.slerp(upright, k);
+    if (x.twig) { x.grown = clamp((x.grown ?? 0) + (x.got ? 1.4 : -9) * (branchSize > 0.8 ? dt : 0), 0, 1); const s = branchSize * x.grown; x.twig.visible = s > 0.02; x.twig.scale.setScalar(Math.max(0.001, s)); }
+    x.g.visible = (branch.visible && x.got && (!x.twig || x.grown > 0.3)) || x.worn; if (x.worn) return;
+    x.g.scale.setScalar(THREE.MathUtils.lerp(x.g.scale.x, HAT_SCALE * Math.max(0.001, branchSize * (x.twig ? ss(x.grown, 0.3, 1) : 1)), k)); x.g.quaternion.slerp(upright, k);
     if (!x.by) x.g.position.lerp(x.home.clone().add(V(0, Math.sin(clock * 1.8 + i * 1.7) * 0.004, 0)), k);
   });
 }
@@ -374,7 +422,7 @@ const upright = new THREE.Quaternion();
 
 /* ---------- Fetch: a squeaky toy mouse, for free play after the ending ---------- */
 // mode: home (on its shelf), held (in a hand), air (tossed), down (landed, the owl is on its way), beak (being brought back)
-const toy = { g: new THREE.Group(), mode: 'home', by: null, aimed: false, t: 0, home: V(0.215, 0.189, -0.01), start: V(), from: V(), to: V(), stand: V(), rise: 0, time: 1, due: false, rest: 0, fetched: 0 }, TOY_SCALE = 1.3, TAIL = 0.054;
+const toy = { g: new THREE.Group(), mode: 'home', by: null, aimed: false, t: 0, home: V(0.215, 0.189, -0.01), start: V(), from: V(), to: V(), stand: V(), rise: 0, time: 1, due: false, rest: 0, fetched: 0, brought: 0, coming: false }, TOY_SCALE = 1.3, TAIL = 0.054;
 const toyMain = recolored(0xffffff), toyTrim = recolored(0xffffff), toyShade = mesh(new THREE.CircleGeometry(0.035, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }), root, [0, 0, 0], [1, 1, 1], [-Math.PI / 2, 0, 0]);
 { // +z is its nose
   const g = toy.g; root.add(g); g.visible = toyShade.visible = false;
@@ -388,11 +436,9 @@ const toyMain = recolored(0xffffff), toyTrim = recolored(0xffffff), toyShade = m
   mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(0, -0.002, -0.022), V(0.004, -0.004, -0.031), V(-0.0045, -0.003, -0.042), V(0, 0, -TAIL)]), 20, 0.0017, 7), toyTrim, g); mesh(bead, toyTrim, g, [0, 0, -TAIL], [0.0027, 0.0027, 0.0027]);
   fuse(g);
 }
-let toyDeck = [];
 function resetToy() {
-  Object.assign(toy, { mode: 'home', by: null, t: 0, due: false, rest: 0, fetched: 0 }); toy.g.visible = toyShade.visible = false; toy.g.position.copy(toy.home); toy.g.scale.setScalar(0.001);
-  if (!toyDeck.length) toyDeck = TOY_COLORS.map(c => [Math.random(), c]).sort((a, b) => a[0] - b[0]).map(c => c[1]);
-  const [a, b] = toyDeck.pop(); toyMain.color.set(a); toyTrim.color.set(b);
+  Object.assign(toy, { mode: 'home', by: null, t: 0, due: false, rest: 0, fetched: 0, brought: 0, coming: false }); toy.g.visible = toyShade.visible = false; toy.g.position.copy(toy.home); toy.g.scale.setScalar(0.001);
+  const [a, b] = TOY_COLORS[(who.first + who.last) % TOY_COLORS.length]; toyMain.color.set(a); toyTrim.color.set(b);
 }
 const toyMode = mode => { toy.mode = mode; toy.t = 0; };
 function takeToy(h) { toyMode('held'); toy.by = h; toy.aimed = h.flat; h.speeds.length = 0; toy.due = false; toy.start.copy(toy.g.position); h.petting = false; if (h === buddy) buddy = null; sfx.squeak(toy.g.position); notice(); }
@@ -436,8 +482,9 @@ function playFetch(dt, hs) {
   } else if (toy.mode === 'down') {
     at.copy(toy.to); at.y += Math.abs(Math.sin(toy.t * 9)) * 0.06 * Math.max(0, 1 - toy.t / 0.7);
     if (O.pos.distanceTo(toy.stand) < 0.05) toy.rest += dt; else toy.rest = 0;
-    if (toy.rest > 0.45 || toy.t > 12) { toyMode('beak'); toy.due = true; toy.rest = 0; O.hop = 0.6; sfx.squeak(at); } // 12 s: never stuck
+    if (toy.rest > 0.45 || toy.t > 12) { toyMode('beak'); toy.due = toy.coming = true; toy.rest = 0; O.hop = 0.6; sfx.squeak(at); } // 12 s: never stuck
   } else if (toy.mode === 'beak') {
+    if (toy.coming && ((buddy && sat) || nested())) { toy.coming = false; if (++toy.brought >= FETCHES) earn('graduation cap'); }
     if (buddy && sat) toy.due = false;
     toy.rest = nested() ? toy.rest + dt : 0; if (toy.rest > 10) { toyMode('home'); toy.due = false; } // nobody wants it: the owl puts it back
   }
@@ -682,12 +729,13 @@ function tone(f0, f1, dur, vol = 0.12, type = 'sine', delay = 0, out = ac?.desti
   o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.02);
 }
 const PENTA = [523, 587, 659, 784, 880, 1047];
+// Loudness: a sound in the meadow should reach the player about as loud as a hoot from the nest.
 const sfx = {
   hoot: (vol = 1) => { const k = 1.7 - O.grow * 0.8, out = placed(headAt()); tone(400 * k, 440 * k, 0.16, 0.14 * vol, 'sine', 0, out); tone(430 * k, 330 * k, 0.4, 0.16 * vol, 'sine', 0.24, out); },
   coo: () => { const out = placed(headAt()); [0, 0.13, 0.26, 0.39].forEach((d, i) => tone(350 + i * 14, 320 + i * 14, 0.15, 0.07, 'sine', d, out)); },
   rustle: (p, vol = 0.12) => noise(0.45, vol, placed(p)),
-  chirp: p => { const out = placed(p); [0, 0.05, 0.1, 0.32, 0.37, 0.42, 0.7, 0.75, 0.8].forEach(d => tone(4300, 4150, 0.04, 0.14, 'sine', d, out)); },
-  flutter: p => { const out = placed(p); for (let i = 0; i < 9; i++) noise(0.05, 0.3, out, 0.1 + i * 0.07); },
+  chirp: p => { const out = placed(p); [0, 0.05, 0.1, 0.32, 0.37, 0.42, 0.7, 0.75, 0.8].forEach(d => tone(4300, 4150, 0.04, 0.09, 'sine', d, out)); },
+  flutter: p => { const out = placed(p); for (let i = 0; i < 9; i++) noise(0.05, 0.13, out, 0.1 + i * 0.07); },
   buzz: p => { const out = placed(p); tone(190, 230, 0.35, 0.09, 'sawtooth', 0.15, out); tone(230, 180, 0.3, 0.08, 'sawtooth', 0.6, out); },
   far: p => { const out = placed(p); tone(300, 320, 0.2, 0.3, 'sine', 0, out); tone(320, 250, 0.5, 0.32, 'sine', 0.35, out); }, // another owl, far away
   whoosh: p => noise(0.25, 0.06, placed(p)),
@@ -786,15 +834,16 @@ const go = s => { state = s; T = 0; };
 const seek = { round: 0, phase: 'grow', t: 0, look: 0, held: 0, hoot: 0, trail: null };
 const seekTo = phase => { seek.phase = phase; seek.t = seek.look = seek.held = seek.hoot = 0; seek.trail = null; };
 const endSeek = () => { trees.forEach(t => { t.sizeTo = 0; }); O.sizeTo = 1.4; };
-function reset() {
+function reset(fresh = false) { // back to the egg: the same one, or a new one
+  if (fresh) { newOwl(); greet(); }
   Object.assign(hunt, { phase: null, eye: null, hand: null, ride: null, size: 0, dark: 0, done: 0 }); animateNight(0); hang(NEST_SIGN, 0, 1); panel.scale.setScalar(1);
   endSeek(); trees.forEach(t => { t.size = 0; }); seek.round = 0; seekTo('grow'); panel.position.copy(panelHome); panelAt.copy(panelHome);
   go('ready'); warm = perch = fed = caught = both = 0;
   egg.visible = true; egg.position.set(0, 0.045, 0); egg.scale.setScalar(1); eggTop.visible = true; eggTop.position.set(0, 0, 0); eggTop.rotation.set(0, 0, 0); eggBottom.scale.setScalar(1); crackDots.visible = true; crackDots.count = 0; shellMat.emissiveIntensity = 0;
-  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0, yaw: 0, face: 0, turn: 0, noticed: false }); buddy = null; idle = 0; hands.forEach(h => { h.fresh = true; h.wait = 0; }); wow = 0; tried = null; found = false; favorite = pick(hats.filter(x => x.slot === 'head')); O.dance = 0; ask(0); resetToy(); branchSize = 0; hats.forEach(x => { takeOff(x); x.by = null; x.g.visible = false; x.g.position.copy(x.home); x.g.scale.setScalar(0.001); }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
+  Object.assign(O, { size: 0, sizeTo: 0, grow: 0, growTo: 0, hop: 0, flying: false, pet: 0, petTo: 0, yaw: 0, face: 0, turn: 0, noticed: false }); buddy = null; idle = 0; hands.forEach(h => { h.fresh = true; h.wait = 0; }); wow = 0; tried = null; found = false; favorite = hats.find(x => x.title === FAVORITES[who.hat % FAVORITES.length]); news = null; O.dance = 0; ask(0); resetToy(); branchSize = 0; hats.forEach(x => { takeOff(x); x.by = null; x.got = !x.prize; x.grown = 0; if (x.twig) x.twig.visible = false; x.g.visible = false; x.g.position.copy(x.home); x.g.scale.setScalar(0.001); }); O.pos.set(0, -0.02, 0); O.vel.set(0, 0, 0); O.target.copy(O.pos);
   hoppers.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
   stars.forEach(s => root.remove(s.m)); stars = [];
-  name = pick(NAMES_A) + ' ' + pick(NAMES_B); nextColor();
+  name = nameOf(who); dressOwl(OWL_COLORS[who.color % OWL_COLORS.length]);
 }
 function placeRoot(ease = 1, yaw = null) { // put the nest within easy reach of this player, sitting or standing. Returns how far off it was.
   if (!renderer.xr.isPresenting) { root.position.set(0, 1, 0); root.rotation.y = 0; setStump(1); return 0; }
@@ -825,7 +874,7 @@ function update(dt) {
   // The raised hands matter: beginners often squeeze both hands without meaning anything by it.
   const raised = h => h.active && !h.flat && h.held.has('trigger') && h.pos.y > headPos.y - 0.05;
   both = hands.filter(raised).length > 1 && state !== 'ready' ? both + dt : 0;
-  if (both > 3) { reset(); return; }
+  if (both > 3) { reset(true); return; }
   if (clicked.length) notice(); // any squeeze, pinch or tap calls the owl
 
   hoppers.forEach((b, i) => {
@@ -836,7 +885,7 @@ function update(dt) {
   if (state === 'ready') {
     settleRoot(dt);
     const unseen = !touch && !hs.length && T > 5; // nothing to play with: hands out of view, controllers asleep, or hand tracking not allowed
-    caption('Owl Hatchling', unseen ? 'Hold up your hands or pick up a controller. Not working? Restart and allow hand tracking.' : pointing ? 'Get comfortable, then touch your thumb and finger together to begin.' : touch ? 'Tap or click anywhere to begin.' : ctrl ? 'Get comfortable, then squeeze the trigger to begin.' : 'Get comfortable, then touch your thumb and finger together to begin.');
+    caption('Hatchling', unseen ? 'Hold up your hands or pick up a controller. Not working? Restart and allow hand tracking.' : pointing ? 'Get comfortable, then touch your thumb and finger together to begin.' : touch ? 'Tap or click anywhere to begin.' : ctrl ? 'Get comfortable, then squeeze the trigger to begin.' : 'Get comfortable, then touch your thumb and finger together to begin.');
     if (T > 1 && clicked.length) { if (moving || placeRoot(0, root.rotation.y) > 0.13) placeRoot(1); sfx.grab(); go('warm'); }
   } else if (state === 'warm') {
     const c = V(0, 0.05, 0), near = hs.some(h => gap(h, c) < (h.flat ? 0.08 : 0.17));
@@ -848,7 +897,7 @@ function update(dt) {
     egg.rotation.z = Math.sin(clock * 24) * 0.07 * warm * (Math.sin(clock * 2.3) > 0 ? 1 : 0.1);
     if (warm >= 1) { go('hatch'); egg.rotation.z = 0; crackDots.visible = false; O.sizeTo = 0.8; O.target.set(0, 0, 0); burst(V(0, 0.09, 0), 45, GOLD); sfx.win(); setTimeout(() => sfx.hoot(), 900); }
   } else if (state === 'hatch') {
-    caption('Hello, little one!', 'You are the first thing this owl has ever seen.', 0);
+    if (returning) caption('Hello again!', name.split(' ')[0] + ' is so happy that you came back.', 0); else caption('Hello, little one!', 'You are the first thing this owl has ever seen.', 0);
     eggTop.position.set(-T * 0.16, 0.05 + T * 0.35 - T * T * 0.5, -T * 0.12); eggTop.rotation.z = T * 3; if (T > 1.1) eggTop.visible = false;
     if (T > 1) eggBottom.scale.setScalar(Math.max(0.001, 1 - (T - 1) * 1.6)); if (T > 1.7) egg.visible = false;
     if (T > 3.8) go('feed');
@@ -906,8 +955,8 @@ function update(dt) {
       if (Math.floor(T / 0.35) > Math.floor((T - dt) / 0.35)) burst(V((O.pos.x > 0 ? -1 : 1) * rand(0.15, 0.4), rand(0.36, 0.52), rand(-0.6, -0.3)), 26, GOLD, 0.35);
     } else if (hunt.phase) nightHunt(dt, hs, clicked, guide, ctrl, touch);
     else {
-      if (T - dt < 6) setTimeout(() => sfx.hoot(), 1200);
-      if (playAgain(dt, hs)) { reset(); return; }
+      if (T - dt < 6) { setTimeout(() => sfx.hoot(), 1200); if (!trial) met.set(who.code, name); }
+      if (playAgain(dt, hs)) { reset(true); return; }
       if (!asking && pushed(dusky, dt, hs)) { startHunt(); return; }
       const pal = freePlay(dt, hs), first = name.split(' ')[0];
       const carried = hats.find(x => x.by); if (carried) guide(wearAt(carried), 0.8);
@@ -915,9 +964,11 @@ function update(dt) {
       if (asking) caption('Start over?', 'This says goodbye to ' + first + ' and starts with a new egg.', 5);
       else if (pal === 'carry') caption('Dress up', carried?.slot === 'neck' ? 'Bring the scarf to ' + first + '\'s neck.' : 'Put the ' + (carried?.title ?? 'hat') + ' on ' + first + '\'s head.', 5);
       else if (pal === 'wow') {
-        if (tried === favorite) caption('You found it!', 'The ' + tried.title + ' is ' + first + '\'s favorite!', 5);
+        if (tried.prize) caption(...tried.prize.on(first), 5);
+        else if (tried === favorite) caption('You found it!', 'The ' + tried.title + ' is ' + first + '\'s favorite!', 5);
         else caption(tried.slot === 'neck' ? 'So cozy!' : 'Very fancy!', found ? first + ' likes it, but the ' + favorite.title + ' is still the favorite.' : tried.slot === 'neck' ? 'Now, which hat is ' + first + '\'s favorite?' : first + ' likes it, but it is not the favorite. Try another hat!', 5);
-      } else if (pal === 'toy') caption('Play fetch', touch ? 'Drag the mouse where you like, then let go.' : 'Swing your arm and let go to toss the mouse!', 5);
+      } else if (news && news.t < 7 && pal !== 'toy' && pal !== 'fetch') { if (branchSize > 0.8) guide(news.hat.home.clone().add(V(0, 0.02, 0)), 1); caption('A new hat!', news.hat.prize.won(first), 5); }
+      else if (pal === 'toy') caption('Play fetch', touch ? 'Drag the mouse where you like, then let go.' : 'Swing your arm and let go to toss the mouse!', 5);
       else if (pal === 'fetch') caption('Fetch!', 'Go get it, ' + first + '!', 5);
       else if (pal === 'offer') { guide(toy.g.position, 0.8); caption('Take the mouse', squeeze + ' and hold to take it, then toss it.', 5); }
       else if (pal === 'back') caption('Good fetch!', touch ? 'Press and hold in open space, or take the mouse from the owl.' : 'Hold out your hand. ' + first + ' will bring it to you.', 5);
@@ -929,10 +980,14 @@ function update(dt) {
         : sat < 6 ? 'Try petting it with your other hand.' : (ctrl ? 'Squeeze the trigger' : 'Pinch') + ' or lower your hand to send it home.', 5);
       else if (T < 13) caption('Meet ' + name + '!', touch ? 'You raised an owl!' : 'You reached, held, pointed and looked around: you know VR now!', 5);
       else caption('Stay and play', 'Pet ' + first + (touch ? ', drag the toy mouse, ' : ', hold out a hand, toss the mouse, ') + (found ? 'try on hats, ' : 'find its favorite hat, ') + 'or go on a night hunt.', 5);
-      if (!O.petTo && !buddy && !carried && !wow && !asking && toy.mode === 'home' && T > 13 && T < 90) { // show the hats first, then the toy, until each has been tried
+      if (!O.petTo && !buddy && !carried && !wow && !asking && !news && toy.mode === 'home' && T > 13 && T < 90) { // show the hats first, then the toy, until each has been tried
         if (!tried && T < 45) guide(hats[0].g.position.clone().add(V(0, 0.025, 0)), 0.9); else if (!toy.fetched && T < 70) guide(toy.g.position, 0.9); else if (!hunt.done) guide(dusky.g.position, 1.7);
       }
-      if (idle > 90) reset();
+      if (news && branchSize > 0.8) { // the new hat pops up on its own twig
+        if (!news.t) { burst(news.hat.home, 40, GOLD, 0.3); sfx.win(); setTimeout(() => sfx.hoot(), 900); } news.t += dt; if (news.t > 25 || news.hat.by || news.hat.worn) news = null;
+        else if (news.t > 7 && !carried && !asking && !wow) guide(news.hat.g.position.clone().add(V(0, 0.02, 0)), 1);
+      }
+      if (idle > 90) reset(true);
     }
   }
 }
@@ -1124,27 +1179,29 @@ function startHunt() {
   } else { night.position.set(0, 0.115, -0.42); night.rotation.y = 0; night.scale.setScalar(0.52); night.updateMatrix(); hang(V(0, 0.43, -0.12), 0, 0.75); }
   view.dawn.value = 0; leave.wait = 1.2; leave.going = 0; leave.ahead.clear(); cutByWindow(true); huntTo('open');
 }
-function endHunt() { // back to the nest, with the hats, the toy and the buttons
-  hunt.phase = hunt.eye = hunt.hand = hunt.ride = null; hunt.done++; idle = 0; hands.forEach(h => { h.wait = 3; h.fresh = false; }); hang(NEST_SIGN, 0, 1);
+function endHunt() { // the hats, the toy and the buttons come back. The owl is in its nest, or still on the player's hand
+  const h = hunt.hand; hunt.phase = hunt.eye = hunt.hand = hunt.ride = null; hunt.done++; idle = 0; hands.forEach(x => { x.wait = 1.9; x.fresh = false; x.spot.copy(x.pos); }); hang(NEST_SIGN, 0, 1);
+  if (h && O.pos.distanceTo(h.pos) < 0.25) { buddy = h; sat = 1; satY = h.pos.y; armed = false; }
+  if (hunt.round) earn('detective hat');
 }
 function nextPrey() { hunt.prey = hunt.order[hunt.round % PREY.length]; hunt.home.copy(inMeadow(hunt.spots[hunt.round])); Object.assign(hunt, { clue: 0.6, miss: 0, eye: null, held: 0 }); huntTo('listen'); }
 function ride(points) { const c = new THREE.CatmullRomCurve3(points, false, 'centripetal'); hunt.ride = { c, t: 0, time: Math.max(0.9, c.getLength() / (1.55 * Math.max(0.6, night.scale.x))) }; }
 const gate = (z, x = 0) => intoRoom(V(clamp(x * 0.12, -0.15, 0.15), -0.12, z)); // through the middle of the window
 function nightHunt(dt, hs, clicked, guide, ctrl, touch) {
-  const first = name.split(' ')[0], p = hunt.prey, middle = O.pos.clone().add(V(0, 0.09 * O.size, 0)), squeeze = pointing ? 'pinch' : touch ? 'tap' : ctrl ? 'squeeze the trigger' : 'pinch', still = () => hunt.phase === 'listen' || hunt.phase === 'eat'; hunt.t += dt; idle = 0; mark.visible = false;
+  const first = name.split(' ')[0], p = hunt.prey, middle = O.pos.clone().add(V(0, 0.09 * O.size, 0)), squeeze = pointing ? 'pinch' : touch ? 'tap' : ctrl ? 'squeeze the trigger' : 'pinch', calm = ['open', 'listen', 'eat', 'dawn', 'close'].includes(hunt.phase); hunt.t += dt; idle = 0; mark.visible = false;
   hands.forEach(h => { h.hot = false; h.wait = Math.max(0, h.wait - dt); if (!h.pinch) h.done = false; });
-  if (still() || hunt.phase === 'back') { if (pushed(leave, dt, hs)) { hunt.eye = null; huntTo('close'); } } else pushed(leave, dt, []);
+  if (['listen', 'back', 'eat'].includes(hunt.phase)) { if (pushed(leave, dt, hs)) { hunt.eye = hunt.hand = null; huntTo('close'); } } else pushed(leave, dt, []);
   // The hand it sits on. While something rustles, only the hand it already sits on counts, or it would fly to every hand that points.
   if (hunt.hand && !(hunt.hand.active && hunt.hand.pos.y > headPos.y - 0.62 && hunt.hand.pos.distanceTo(headPos) > 0.14)) hunt.hand = null;
   const rest = () => { if (hunt.hand) O.target.copy(hunt.hand.pos).add(V(0, 0.022, 0)); else O.target.copy(intoRoom(PERCH_AT.clone())); };
-  for (const h of hands) h.petting = !touch && still() && h.active && h !== hunt.hand && !O.flying && !h.hot && gap(h, middle) < (h.petting ? 0.21 : 0.16);
+  for (const h of hands) h.petting = !touch && calm && h.active && h !== hunt.hand && !O.flying && !h.hot && gap(h, middle) < (h.petting ? 0.21 : 0.16);
   const petter = hs.find(h => h.petting); O.petTo = petter ? 1 : 0; enjoy(petter, middle, dt);
   if (hunt.phase === 'open') {
     caption('Night hunt', 'It is getting dark. A window opens to the meadow...', 5); rest();
     if (hunt.t > 1.3 && hunt.t - dt <= 1.3) sfx.far(intoRoom(V(2, 0.4, -8))); if (hunt.t > 2.5 && hunt.t - dt <= 2.5) sfx.hoot();
     if (hunt.t > 3.6) nextPrey();
   } else if (hunt.phase === 'listen') {
-    rest(); const at = p.g.position; hunt.miss = Math.max(0, hunt.miss - dt); hunt.clue -= dt; if (hunt.clue <= 0) { hunt.clue = 2.6; view.rustle.value.set(hunt.home.x, hunt.home.z, 1); sfx.rustle(at, 0.3); p.call(at); }
+    rest(); const at = p.g.position; hunt.miss = Math.max(0, hunt.miss - dt); hunt.clue -= dt; if (hunt.clue <= 0) { hunt.clue = 2.6; view.rustle.value.set(hunt.home.x, hunt.home.z, 1); sfx.rustle(at, 0.15); p.call(at); }
     if (hunt.t > 1.4) hunt.eye = at; // owls hear it first: watch where it looks
     if (hunt.miss) caption('Not there', 'Listen for the rustle, and watch the grass.', 5);
     else caption(hunt.round ? 'Listen again' : 'Listen', (hunt.round ? 'Where is it now? ' : 'Something is rustling in the grass. ') + (pointing ? 'Look at it and pinch' : touch ? 'Tap it' : 'Point at it and ' + squeeze) + ' to send ' + first + '.', 5);
@@ -1159,7 +1216,7 @@ function nightHunt(dt, hs, clicked, guide, ctrl, touch) {
     if (hunt.t > 40) send(); // nobody gets stuck here: it goes by itself
   } else if (hunt.phase === 'fly') {
     caption('Go, ' + first + '!', 'Shhh... watch it glide.', 5);
-    if (!hunt.ride) { const at = p.g.position; burst(at, 10, GREEN, 0.25); burst(at, 14, GOLD, 0.3); sfx.rustle(at, 0.3); sfx.chime(hunt.round + 1); view.rustle.value.z = 1; hunt.eye = null; huntTo('catch'); }
+    if (!hunt.ride) { const at = p.g.position; burst(at, 10, GREEN, 0.25); burst(at, 14, GOLD, 0.3); sfx.rustle(at, 0.15); sfx.chime(hunt.round + 1); view.rustle.value.z = 1; hunt.eye = null; huntTo('catch'); }
   } else if (hunt.phase === 'catch') {
     O.target.copy(O.pos); caption('Got it!', first + ' caught ' + p.thing + '!', 5);
     if (hunt.t > 0.8) { const h = hunt.home; ride([O.pos.clone(), intoRoom(V(h.x * 0.8, h.y + 0.75, h.z * 0.72)), gate(-0.4, h.x), gate(0.3)]); huntTo('back'); }
@@ -1173,10 +1230,10 @@ function nightHunt(dt, hs, clicked, guide, ctrl, touch) {
     if (hunt.t > 0.7 && hunt.t - dt <= 0.7) { sfx.munch(); O.chew = 1; O.hop = 0.5; } if (hunt.t > 1.5 && hunt.t - dt <= 1.5) { burst(mouthAt(), 10, GOLD, 0.15); sfx.coo(); }
     if (hunt.t > 4.2) { hunt.round++; if (hunt.round < HUNTS) nextPrey(); else { huntTo('dawn'); sfx.win(); burst(headAt(), 25, GOLD); } }
   } else if (hunt.phase === 'dawn') {
-    caption('Good hunting!', 'The sun is coming up. Time for owls to rest.', 5); if (hunt.t < 2) rest(); else O.target.set(0, 0, 0); if (hunt.t > 2.4 && hunt.t - dt <= 2.4) sfx.hoot();
+    caption('Good hunting!', 'The sun is coming up. ' + (hunt.hand ? first + ' is full and happy.' : 'Time for owls to rest.'), 5); if (hunt.hand || petter || hunt.t < 2) rest(); else O.target.set(0, 0, 0); // on a hand it stays there if (hunt.t > 2.4 && hunt.t - dt <= 2.4) sfx.hoot();
     if (hunt.t > 5.5) huntTo('close');
   } else if (hunt.phase === 'close') {
-    O.target.set(0, 0, 0); if (O.pos.clone().applyMatrix4(paneNow).z < 0) { hunt.ride = null; O.pos.set(0, 0, 0); O.vel.set(0, 0, 0); O.size = 0; } // never left behind in the meadow
+    if (hunt.hand) rest(); else O.target.set(0, 0, 0); if (O.pos.clone().applyMatrix4(paneNow).z < 0) { hunt.ride = null; O.pos.set(0, 0, 0); O.vel.set(0, 0, 0); O.size = 0; } // never left behind in the meadow
     if (hunt.t > 0.9) endHunt();
   }
 }
@@ -1357,11 +1414,19 @@ let last = 0;
 const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateButtons(dt); animateToy(dt); animateNight(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
 renderer.setAnimationLoop((t, frame) => {
   const began = performance.now(), gone = (t - last) / 1000, dt = Math.min(0.05, gone || 0.016); last = t;
-  step(dt); movePanel(dt);
+  step(dt); movePanel(dt); if (atStart !== (state === 'ready')) greet();
   if (trial) drawTrial(frame); else renderer.render(scene, camera);
   const busy = (performance.now() - began) / 1000; if (trial) watchTrial(gone, busy); else if (renderer.xr.isPresenting) watchPace(gone, busy);
 });
-const ui = document.getElementById('ui'), enter = document.getElementById('enter'), testing = document.getElementById('test'), note = document.getElementById('note');
+const ui = document.getElementById('ui'), enter = document.getElementById('enter'), testing = document.getElementById('test'), note = document.getElementById('note'), owls = document.getElementById('owls'), swap = document.getElementById('swap');
+let atStart = true;
+function greet() { // on the start screen: says who is in the egg if the player can know, and gives the addresses of the owls raised so far
+  atStart = state === 'ready'; const known = returning || met.has(who.code), rest = [...met].filter(([code]) => code !== who.code), link = ([code, name]) => { const a = document.createElement('a'); a.href = '?owl=' + code; a.textContent = name; return a; }; owls.replaceChildren(); owls.hidden = !atStart || (!known && !rest.length); swap.hidden = !atStart || !known;
+  if (known) owls.append(returning && !met.has(who.code) ? 'Welcome back! ' + nameOf(who) + ' is waiting in this egg.' : 'Bookmark this page to visit ' + nameOf(who) + ' again.');
+  if (rest.length) { if (known) owls.append(document.createElement('br')); owls.append(known ? 'You also raised ' : 'You raised '); rest.forEach((r, i) => owls.append(i ? ', ' : '', link(r))); owls.append('.'); }
+}
+swap.onclick = () => reset(true);
+greet();
 let mode = null;
 async function check() {
   try { if (await navigator.xr?.isSessionSupported('immersive-ar')) mode = 'immersive-ar'; else if (await navigator.xr?.isSessionSupported('immersive-vr')) mode = 'immersive-vr'; } catch { /* no headset */ }
@@ -1378,11 +1443,11 @@ const begin = async test => {
     handheld = s.interactionMode === 'screen-space'; easy = !handheld && !s.frameRate && !s.supportedFrameRates?.length;
     renderer.xr.setFramebufferScaleFactor(easy && !test ? EASY_SIZE : 1);
     if (mode === 'immersive-ar') scene.background = null;
-    s.addEventListener('end', () => { if (trial) endTrial(); scene.background = BG; ui.hidden = false; enter.disabled = testing.disabled = false; handheld = pointing = pinchEvents = pace.on = false; hands.forEach(releaseAll); reset(); setTimeout(() => { placeRoot(); fit(); }, 50); });
+    s.addEventListener('end', () => { if (trial) endTrial(); scene.background = BG; ui.hidden = false; enter.disabled = testing.disabled = false; handheld = pointing = pinchEvents = pace.on = false; hands.forEach(releaseAll); reset(); greet(); setTimeout(() => { placeRoot(); fit(); }, 50); });
     await renderer.xr.setSession(s); ui.hidden = true; reset(); if (test) startTrial(); else setPace(0);
   } catch (e) { enter.disabled = testing.disabled = false; note.textContent = e.name === 'NotAllowedError' || e.name === 'SecurityError'
     ? 'The game needs permission to use your room and your hands. Press start again and choose Allow. If nothing asks you, allow it in the browser\'s settings for this site.'
     : 'Could not start: ' + e.message; }
 };
 enter.onclick = () => begin(false); testing.onclick = () => begin(true);
-window.__owl = { step, go, egg, hunt, night, view, startHunt, PREY, SPOTS, dusky, leave, mark, flies, dusk, air, sun, moonPos, PERCH_AT, get swapped() { return swaps.length; }, get panelScale() { return panel.scale.x; }, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, button: again.g, buttons, eggPos, toy, get asking() { return asking; }, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, branch, owl, dressOwl, OWL_COLORS, get worn() { return worn; }, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
+window.__owl = { sfx, who, met, encode, decode, newOwl, earn, reset, FAVORITES, get news() { return news; }, get returning() { return returning; }, get branchSize() { return branchSize; }, step, go, egg, hunt, night, view, startHunt, PREY, SPOTS, dusky, leave, mark, flies, dusk, air, sun, moonPos, PERCH_AT, get swapped() { return swaps.length; }, get panelScale() { return panel.scale.x; }, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, button: again.g, buttons, eggPos, toy, get asking() { return asking; }, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, branch, owl, dressOwl, OWL_COLORS, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
