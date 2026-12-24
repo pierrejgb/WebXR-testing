@@ -48,7 +48,7 @@ const scene = new THREE.Scene();
 const BG = new THREE.Color(0x27304f);
 scene.background = BG;
 const camera = new THREE.PerspectiveCamera(45, 1, 0.02, 30);
-scene.add(new THREE.HemisphereLight(0xfff4e0, 0x56607f, 2.3));
+const air = new THREE.HemisphereLight(0xfff4e0, 0x56607f, 2.3); scene.add(air);
 const sun = new THREE.DirectionalLight(0xffe2b8, 2.2); sun.position.set(1.5, 4, 2.5); scene.add(sun);
 
 // Everything in the game lives in `root`: origin = nest, +z = toward the player.
@@ -287,23 +287,28 @@ function burst(p, n, colors, speed = 0.35) {
 const GOLD = [0xffd95a, 0xfff2b8, 0xf2a65a], GREEN = [0xa9cf3f, 0xdff08a], PINK = [0xff9db5, 0xffd0dc];
 const ring = mesh(new THREE.TorusGeometry(0.05, 0.003, 8, 40), new THREE.MeshBasicMaterial({ color: 0xffd95a, transparent: true, opacity: 0.8 }), root);
 // Buttons: poke one, squeeze or pinch while touching or pointing at it, or tap it on a screen
-const btnPos = V(0.235, 0.045, 0.1), eggPos = V(0.235, -0.025, 0.138), BTN = { w: 0.14, h: 0.056, front: 0.016 };
-function makeButton(label, color, glow, p) {
+const btnPos = V(0.235, 0.045, 0.1), eggPos = V(0.235, -0.025, 0.138), moonPos = V(-0.31, 0.315, 0.06), BTN = { w: 0.14, h: 0.056, front: 0.016 };
+function makeButton(label, color, glow, p, ink = '#232843', moon = false) {
   const g = new THREE.Group(), cap = new THREE.Group(), face = mat(color, { roughness: 0.55, emissive: glow, emissiveIntensity: 0 }); root.add(g); g.add(cap); g.visible = false;
-  g.position.copy(p); g.rotation.set(-0.5, -0.2, 0, 'YXZ');
+  g.position.copy(p); g.rotation.set(p === moonPos ? -0.2 : -0.5, p.x < 0 ? 0.35 : -0.2, 0, 'YXZ');
   const pill = (w, h) => { const q = new THREE.Shape(), r = h / 2, x = w / 2 - r; q.absarc(x, 0, r, -Math.PI / 2, Math.PI / 2); q.absarc(-x, 0, r, Math.PI / 2, Math.PI * 1.5); return q; };
   const block = (w, h, depth) => new THREE.ExtrudeGeometry(pill(w - 0.004, h - 0.004), { depth: depth - 0.004, bevelSize: 0.002, bevelThickness: 0.002, bevelSegments: 3, curveSegments: 16 }).translate(0, 0, 0.002);
   mesh(block(BTN.w + 0.012, BTN.h + 0.012, 0.008), mat(0x2b3152), g, [0, 0, -0.004]); mesh(block(BTN.w, BTN.h, BTN.front), face, cap);
-  const c = document.createElement('canvas'); c.width = 560; c.height = 224; const x = c.getContext('2d'); x.fillStyle = '#232843'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${label.length > 10 ? 78 : 92}px system-ui, sans-serif`; x.fillText(label, 280, 116, 500);
+  const c = document.createElement('canvas'); c.width = 560; c.height = 224; const x = c.getContext('2d'); x.fillStyle = ink; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${moon ? 74 : label.length > 10 ? 78 : 92}px system-ui, sans-serif`; x.fillText(label, moon ? 318 : 280, 116, moon ? 390 : 500);
+  if (moon) { x.beginPath(); x.arc(82, 112, 38, 0.75, 5.1); x.arc(100, 98, 33, 4.72, 1.12, true); x.fill(); } // a crescent
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; mesh(new THREE.PlaneGeometry(BTN.w, BTN.h), new THREE.MeshBasicMaterial({ map: t, transparent: true }), cap, [0, 0, BTN.front + 0.0006]);
-  return { g, cap, face, size: 0, wait: 0, going: 0, ahead: new Set() }; // going: seconds left of moving down after a press; ahead: hands that are in front of it, ready to poke
+  return { g, cap, face, size: 0, out: 0, wait: 0, going: 0, ahead: new Set() }; // going: seconds left of moving down after a press; ahead: hands that are in front of it, ready to poke
 }
 // "Keep playing" takes the place of "Play again", so pressing twice by accident never restarts the game.
-const again = makeButton('Play again', 0xffd37a, 0xffb84a, btnPos), stay = makeButton('Keep playing', 0x7fdcae, 0x3fbf86, btnPos), newEgg = makeButton('New egg', 0xffd37a, 0xffb84a, eggPos), buttons = [again, stay, newEgg];
+const again = makeButton('Play again', 0xffd37a, 0xffb84a, btnPos), stay = makeButton('Keep playing', 0x7fdcae, 0x3fbf86, btnPos), newEgg = makeButton('New egg', 0xffd37a, 0xffb84a, eggPos);
+const dusky = makeButton('Night hunt', 0x3d4c96, 0x7f97ff, moonPos, '#fff3cf', true), leave = makeButton('All done', 0x3d4c96, 0x7f97ff, moonPos, '#fff3cf'), buttons = [again, stay, newEgg, dusky, leave]; // "All done" ends a hunt early
 let asking = 0; // seconds left to answer "Start over?"
-const ask = seconds => { asking = seconds; buttons.forEach(b => { b.ahead.clear(); b.wait = 0.7; b.going = 0; b.size = 0.75; }); };
+const ask = seconds => { asking = seconds; [again, stay, newEgg].forEach(b => { b.ahead.clear(); b.wait = 0.7; b.going = 0; b.size = 0.75; }); };
 function animateButtons(dt) {
-  buttons.forEach(b => { b.size += (1 - b.size) * (1 - Math.exp(-12 * dt)); b.g.visible = branchSize > 0.02 && (b === again) === !asking; b.g.scale.setScalar(Math.max(0.001, branchSize * b.size)); });
+  buttons.forEach(b => {
+    b.size += (1 - b.size) * (1 - Math.exp(-12 * dt)); b.out = b === leave ? (hunt.phase === 'dawn' ? 0 : Math.min(hunt.size, 1 - branchSize)) : branchSize;
+    b.g.visible = b.out > 0.02 && (b === leave || (b === stay || b === newEgg) === !!asking); b.g.scale.setScalar(Math.max(0.001, b.out * b.size));
+  });
 }
 
 /* ---------- Dressing up: hats and a scarf on a little branch, for free play after the ending ---------- */
@@ -346,6 +351,7 @@ const branch = new THREE.Group(); branch.visible = false; root.add(branch); let 
   limb(branch, [0.21, -0.03, 0.075], [0.238, 0.075, 0.015], 0.0065, 0.005, wood); limb(branch, [0.238, 0.075, 0.015], [0.215, 0.166, -0.01], 0.005, 0.004, wood); // the toy mouse's shelf
   mesh(new THREE.CylinderGeometry(0.034, 0.031, 0.006, 24), wood, branch, [0.215, 0.169, -0.01]); mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.001, 24), mat(0xd6ad7b), branch, [0.215, 0.1724, -0.01]);
   limb(branch, path[1], [-0.185, 0.004, 0.135], 0.006, 0.0035, wood); limb(branch, path[2], [-0.262, 0.064, 0.085], 0.005, 0.0035, wood); limb(branch, path[2], [-0.215, 0.138, 0.03], 0.005, 0.003, wood);
+  limb(branch, [-0.25, 0.212, -0.01], [-0.296, 0.27, 0.022], 0.005, 0.0045, wood); limb(branch, [-0.296, 0.27, 0.022], [-0.314, 0.312, 0.05], 0.0045, 0.0045, wood); // the night hunt button's stand
   [[-0.2, -0.005, 0.055, 0.6], [-0.257, 0.11, 0.02, -0.8], [-0.234, 0.172, 0.005, 0.5]].forEach(([x, y, z, r]) => mesh(ball, leaf, branch, [x, y, z], [0.013, 0.003, 0.007], [0.5, 0, r])); fuse(branch);
 }
 const wearer = hat => hat.slot === 'head' ? head : body;
@@ -356,10 +362,10 @@ function putOn(hat) {
 }
 function takeOff(hat) { if (hat.worn) { root.attach(hat.g); hat.worn = false; } }
 function animateHats(dt) {
-  const k = 1 - Math.exp(-6 * dt); branchSize += ((state === 'finale' && T > 6 ? 1 : 0) - branchSize) * (1 - Math.exp(-3 * dt)); // the branch grows out of the stump
+  const k = 1 - Math.exp(-6 * dt); branchSize += ((state === 'finale' && T > 6 && !hunt.phase ? 1 : 0) - branchSize) * (1 - Math.exp(-3 * dt)); // the branch grows out of the stump
   branch.visible = branchSize > 0.02; branch.scale.setScalar(Math.max(0.001, branchSize)); branch.position.set(-0.12, -0.12, 0.05).multiplyScalar(1 - branchSize);
   hats.forEach((x, i) => {
-    x.g.visible = branch.visible; if (x.worn) return;
+    x.g.visible = branch.visible || x.worn; if (x.worn) return;
     x.g.scale.setScalar(THREE.MathUtils.lerp(x.g.scale.x, HAT_SCALE * Math.max(0.001, branchSize), k)); x.g.quaternion.slerp(upright, k);
     if (!x.by) x.g.position.lerp(x.home.clone().add(V(0, Math.sin(clock * 1.8 + i * 1.7) * 0.004, 0)), k);
   });
@@ -493,10 +499,131 @@ function animateTrees(dt) {
 }
 const rustle = t => { if (t.shake < 0.2) { t.shake = 1; sfx.rustle(t.at); } };
 
+/* ---------- Night hunt: a round window onto a moonlit meadow, for free play after the ending ---------- */
+// The meadow really is behind the window. Anything back there is only drawn where that eye sees it through the opening, so moving your head shows more of it.
+// Window space: the middle of the opening is the origin, +z points into the room, and the meadow lies behind (negative z).
+const PANE = 0.5, HUNTS = 3, PERCH_AT = V(0.545, -0.3, 0.07); // size of the opening (meters from its middle), catches per hunt, where the owl waits
+// Places where something can hide, as [sideways, away]. The first three are easy to see; for the others players may have to lean a little.
+const SPOTS = [[-0.5, -1.5], [0.52, -1.9], [-0.1, -2.6], [-1.25, -2.7], [1.4, -2.9]];
+const night = new THREE.Group(), frame = new THREE.Group(); night.visible = false; root.add(night); night.add(frame);
+const view = { pane: { value: new THREE.Matrix4() }, opening: { value: 0 }, dawn: { value: 0 }, time: { value: 0 }, rustle: { value: V() }, moon: { value: V(-0.17, 0.115, -1).normalize() } };
+// Where a point lies on the opening as seen by this eye (xy / z), and how far in front of the window it is (w)
+const SEE = 'vec3 C = (pane * vec4(cameraPosition, 1.0)).xyz; vPane = C.z > 0.0 ? vec4(C.z * P.xy - P.z * C.xy, C.z - P.z, P.z) : vec4(1.0, 1.0, 0.0, P.z);';
+const CUT = 'if (vPane.w < 0.0 && dot(vPane.xy, vPane.xy) > opening * opening * vPane.z * vPane.z) discard;';
+const CUT_FAR = CUT.replace('vPane.w < 0.0 &&', 'vPane.w > -0.001 ||'); // for scenery, which never comes into the room
+const twins = new Map(); // the same material, but cut off by the window
+function clipped(m) {
+  if (!twins.has(m)) {
+    const t = m.clone(); twins.set(m, t); twins.set(t, t);
+    t.onBeforeCompile = s => {
+      Object.assign(s.uniforms, { pane: view.pane, opening: view.opening });
+      s.vertexShader = 'uniform mat4 pane; varying vec4 vPane;\n' + s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        { vec4 W = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          W = instanceMatrix * W;
+        #endif
+        vec3 P = (pane * modelMatrix * W).xyz; ${SEE} }`);
+      s.fragmentShader = 'uniform float opening; varying vec4 vPane;\n' + s.fragmentShader.replace('void main() {', 'void main() { ' + CUT);
+    };
+  }
+  const t = twins.get(m); if (m.color) t.color.copy(m.color); return t;
+}
+const meadowMat = new THREE.ShaderMaterial({ uniforms: view, side: THREE.DoubleSide, // colors for night and for dawn; grass sways, and shakes where something hides
+  vertexShader: `attribute vec3 dark, light; attribute float sway; uniform mat4 pane; uniform float dawn, time; uniform vec3 rustle; varying vec4 vPane; varying vec3 vTint;
+    void main() { vec3 P = position; vec2 off = P.xz - rustle.xy; float shake = exp(-dot(off, off) / 0.03) * rustle.z;
+      P.x += sway * (sin(time * 1.3 + P.x * 2.1 + P.z * 1.7) * 0.02 + shake * sin(time * 31.0 + P.x * 40.0) * 0.05); P.z += sway * shake * cos(time * 27.0) * 0.03;
+      ${SEE} vTint = mix(dark, light, dawn); gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.0); }`,
+  fragmentShader: `uniform float opening; varying vec4 vPane; varying vec3 vTint; void main() { ${CUT_FAR} gl_FragColor = vec4(vTint, 1.0); #include <colorspace_fragment>
+    }`.replace('#include', '\n#include') });
+const rgb = hex => new THREE.Color(hex).toArray(), glsl = hex => `vec3(${rgb(hex).map(v => v.toFixed(4))})`;
+const MIST = [0x41599a, 0xffc39a], SKY = [0x0d1438, 0x7d93d6]; // [night, dawn]
+const skyMat = new THREE.ShaderMaterial({ uniforms: view, side: THREE.DoubleSide,
+  vertexShader: `uniform mat4 pane; varying vec4 vPane; varying vec3 vWay; void main() { vec3 P = position; ${SEE} vWay = P; gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.0); }`,
+  fragmentShader: `uniform float opening, dawn; uniform vec3 moon; varying vec4 vPane; varying vec3 vWay;
+    float pit(vec2 q, vec2 c, float r) { return smoothstep(r + 0.09, r - 0.09, distance(q, c)); }
+    void main() { ${CUT_FAR}
+      vec3 d = normalize(vWay); float up = smoothstep(-0.03, 0.42, d.y), away = length(cross(d, moon)); // away: from the middle of the moon
+      vec3 color = mix(mix(${glsl(MIST[0])}, ${glsl(MIST[1])}, dawn), mix(${glsl(SKY[0])}, ${glsl(SKY[1])}, dawn), up);
+      color += vec3(0.32, 0.38, 0.5) * (1.0 - 0.8 * dawn) * (0.55 * exp(-away * 22.0) + 0.3 * exp(-away * 6.0));
+      vec3 side = normalize(cross(moon, vec3(0.0, 1.0, 0.0))); vec2 q = vec2(dot(d, side), dot(d, cross(side, moon))) / 0.062;
+      vec3 face = mix(vec3(0.93, 0.89, 0.74), vec3(0.72, 0.69, 0.62), 0.6 * max(max(pit(q, vec2(-0.32, 0.3), 0.26), pit(q, vec2(0.36, -0.05), 0.2)), max(pit(q, vec2(-0.1, -0.45), 0.17), pit(q, vec2(0.25, 0.52), 0.11))));
+      color = mix(color, face, smoothstep(1.03, 0.97, length(q)) * (1.0 - 0.75 * dawn)); gl_FragColor = vec4(color, 1.0);
+      #include <colorspace_fragment>
+    }` });
+const groundAt = (x, z) => -0.9 + 0.045 * Math.sin(x * 1.3 + z * 0.7) + 0.04 * Math.sin(z * 1.9 - x * 0.6) + ss(-z, 5, 14) * (0.95 + 0.4 * Math.sin(x * 0.45 + 1) + 0.12 * Math.sin(x * 1.3));
+const inMeadow = ([x, z]) => V(x, groundAt(x, z), z), intoRoom = p => p.applyMatrix4(night.matrix); // window space to game space
+{
+  const P = [], D = [], L = [], W = [], glow = view.moon.value, shade = (p, hexes, k = 1) => hexes.map((h, i) => { const c = rgb(h), m = rgb(MIST[i]); return mix(c.map(v => v * k), m, ss(-p.z, 3, 15) * 0.85); });
+  const dab = (p, colors, sway = 0) => { P.push(p.x, p.y, p.z); D.push(...colors[0]); L.push(...colors[1]); W.push(sway); };
+  const shape = (g, hexes, m, flat) => { // adds a solid shape, lit softly from the moon's side
+    g = g.index ? g.toNonIndexed() : g.clone(); if (m) g.applyMatrix4(m); const p = g.attributes.position, n = g.attributes.normal;
+    for (let i = 0; i < p.count; i++) { const at = V().fromBufferAttribute(p, i); dab(at, flat ? hexes.map(rgb) : shade(at, hexes, 0.55 + 0.75 * Math.max(0, V().fromBufferAttribute(n, i).dot(glow) * 0.6 + n.getY(i) * 0.4))); }
+  };
+  const at = (x, y, z, sx, sy = sx, sz = sx) => new THREE.Matrix4().makeScale(sx, sy, sz).setPosition(x, y, z), GRASS = [0x1d4247, 0x6d9a5a], TIPS = [0x4f8a86, 0xc3cf7c], LEAF = [0x1b3547, 0x5d8558], BARK = [0x2a2b45, 0x8a6350];
+  const land = new THREE.PlaneGeometry(2, 1, 40, 30), q = land.attributes.position; // fans out into the distance
+  for (let i = 0; i < q.count; i++) { const v = 0.5 + q.getY(i), z = -(0.02 + 16 * v ** 1.6), x = q.getX(i) * (2.2 - z * 0.95); q.setXYZ(i, x, groundAt(x, z), z); }
+  land.computeVertexNormals(); shape(land, GRASS);
+  const blade = (x, z, h, w, lean, colors = [GRASS, TIPS]) => { // one triangle
+    const y = groundAt(x, z), a = rand(-0.9, 0.9), base = V(x, y, z), low = shade(base, colors[0], 0.9), tip = V(x + lean[0], y + h, z + lean[1]);
+    dab(V(x - Math.cos(a) * w, y, z - Math.sin(a) * w), low); dab(V(x + Math.cos(a) * w, y, z + Math.sin(a) * w), low); dab(tip, shade(tip, colors[1], rand(0.7, 1.15)), 1);
+  };
+  const tuft = (x, z, n, r, tall) => { for (let i = 0; i < n; i++) { const a = rand(0, 6.283), d = Math.sqrt(Math.random()) * r; blade(x + Math.cos(a) * d, z + Math.sin(a) * d, tall * rand(0.6, 1) * (1 - 0.35 * d / r), 0.011, [Math.cos(a) * d * 0.7 + rand(-0.02, 0.02), Math.sin(a) * d * 0.5]); } };
+  for (let i = 0; i < 1500; i++) { const z = -0.35 - 6.5 * Math.random() ** 1.25, x = rand(-1, 1) * (1.2 - z * 0.85); blade(x, z, rand(0.05, 0.12), 0.009 - z * 0.0012, [rand(-0.03, 0.03), rand(-0.02, 0.02)]); }
+  SPOTS.forEach(([x, z]) => tuft(x, z, 85, 0.17, 0.25)); [[0.05, -1.35], [-1.15, -1.9], [1.25, -2.1], [0.75, -3.2], [-0.75, -3.3], [-2.1, -3.4], [2.2, -3.8], [0.2, -4.2]].forEach(([x, z]) => tuft(x, z, 45, 0.14, 0.2));
+  const seed = new THREE.OctahedronGeometry(1), puff = new THREE.IcosahedronGeometry(1, 2), stem = new THREE.CylinderGeometry(0.6, 1, 1, 7).translate(0, 0.5, 0);
+  for (let i = 0; i < 34; i++) { // pale flowers
+    const z = -0.9 - 4 * Math.random(), x = rand(-1, 1) * (0.7 - z * 0.75), y = groundAt(x, z), h = rand(0.09, 0.16), c = pick([[0xaebfe8, 0xffffff], [0xc9b4ea, 0xf0c4e6], [0xd9d3b0, 0xffe59a]]); blade(x, z, h, 0.004, [0, 0]);
+    for (let k = 0; k < 5; k++) shape(seed, c, at(x + Math.cos(k * 1.257) * 0.012, y + h + Math.sin(k * 1.257) * 0.012, z, 0.009, 0.009, 0.004), true); shape(seed, [0xe8d58a, 0xffcf5a], at(x, y + h, z + 0.004, 0.007), true);
+  }
+  const tree = (x, z, s) => { const y = groundAt(x, z) - 0.05; shape(stem, BARK, at(x, y, z, 0.09 * s, 0.75 * s, 0.09 * s)); [[0, 1.05, 0, 0.42], [-0.3, 0.85, 0.05, 0.3], [0.3, 0.88, -0.05, 0.32], [0.05, 1.38, 0, 0.27]].forEach(([a, b, c, r]) => shape(puff, LEAF, at(x + a * s, y + b * s, z + c * s, r * s))); };
+  const pine = (x, z, s) => { const y = groundAt(x, z) - 0.05; shape(stem, BARK, at(x, y, z, 0.05 * s, 0.4 * s, 0.05 * s)); [[0.25, 0.36, 0.6], [0.6, 0.28, 0.5], [0.92, 0.2, 0.45]].forEach(([b, r, h]) => shape(cone, LEAF, at(x, y + (b + h / 2) * s, z, r * s, h * s, r * s))); };
+  [[2.9, -4.6, 1.35], [-3.3, -5.6, 1.4], [-1.3, -8.5, 1.1], [4.6, -8, 1.5], [0.9, -10.5, 1.15], [-5.6, -9, 1.6]].forEach(t => tree(...t)); [[1.9, -7.4, 1.2], [2.5, -8.1, 1.5], [-2.5, -7.6, 1.35], [-3.4, -9.5, 1.6], [3.4, -10.5, 1.7], [-0.3, -12, 1.5], [6.8, -10.5, 1.9], [-7.4, -11, 1.8]].forEach(t => pine(...t));
+  for (let i = 0; i < 130; i++) { // stars, which fade into the morning sky
+    const a = rand(-1.25, 1.25), up = rand(0.1, 1.05), d = V(Math.sin(a) * Math.cos(up), Math.sin(up), -Math.cos(a) * Math.cos(up)); if (d.angleTo(glow) < 0.13) continue;
+    const k = ss(d.y, -0.03, 0.42), c = [pick([0xffffff, 0xcfdcff, 0xfff0c8]), 0], g = seed.clone(); c[1] = new THREE.Color(...mix(rgb(MIST[1]), rgb(SKY[1]), k)).getHex(); shape(g, c, at(d.x * 18.5, d.y * 18.5, d.z * 18.5, rand(0.022, 0.05)), true);
+  }
+  shape(new THREE.CylinderGeometry(PANE + 0.004, PANE + 0.004, 0.09, 48, 1, true).rotateX(Math.PI / 2).translate(0, 0, -0.045), [0x35273a, 0x7a553f], null, true); // the thickness of the window
+  const g = new THREE.BufferGeometry(); [['position', P, 3], ['dark', D, 3], ['light', L, 3], ['sway', W, 1]].forEach(([n, a, k]) => g.setAttribute(n, new THREE.Float32BufferAttribute(a, k)));
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(20, 24, 14, Math.PI, Math.PI), skyMat), meadow = new THREE.Mesh(g, meadowMat); sky.frustumCulled = meadow.frustumCulled = false; night.add(meadow, sky);
+  // The frame: a wooden ring with a few leaves and flowers, and a twig for the owl to wait on
+  const wood = mat(0x7a553f), pale = mat(0x94694c); mesh(new THREE.TorusGeometry(PANE + 0.022, 0.03, 10, 60), wood, frame); mesh(new THREE.TorusGeometry(PANE + 0.004, 0.011, 8, 60), pale, frame, [0, 0, 0.022]);
+  limb(frame, [0.4, -0.35, 0.01], [0.5, -0.315, 0.06], 0.014, 0.012, wood); limb(frame, [0.5, -0.315, 0.06], [0.62, -0.31, 0.075], 0.012, 0.007, wood);
+  for (let i = 0; i < 22; i++) { const a = 2.1 + (i < 13 ? i * 0.085 : 2.9 + (i - 13) * 0.09), r = PANE + 0.024 + (i % 2 ? 0.03 : -0.004); mesh(dot, i % 3 ? leaf : mint, frame, [Math.cos(a) * r, Math.sin(a) * r, 0.03 + (i % 3) * 0.006], [0.03, 0.013, 0.006], [0.3, 0.2, a + (i % 2 ? 0.7 : 2.2)]); }
+  [[2.3, petal], [2.62, cloth], [2.95, petal], [5.2, cloth], [5.55, petal]].forEach(([a, m]) => { const x = Math.cos(a) * (PANE + 0.022), y = Math.sin(a) * (PANE + 0.022); for (let k = 0; k < 5; k++) mesh(dot, m, frame, [x + Math.cos(k * 1.257) * 0.014, y + Math.sin(k * 1.257) * 0.014, 0.043], [0.011, 0.011, 0.005]); mesh(dot, butter, frame, [x, y, 0.047], [0.009, 0.009, 0.006]); });
+  fuse(frame);
+}
+// Fireflies wander over the grass, and gather above a hiding place when a player needs help
+const FLIES = 18, flies = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.011), clipped(new THREE.MeshBasicMaterial({ color: 0xe9ff8c })), FLIES), flyAt = Array.from({ length: FLIES }, () => V()); flies.frustumCulled = false; night.add(flies);
+const flyHome = flyAt.map((_, i) => { const z = -1 - 3.2 * (i / FLIES), x = rand(-1, 1) * (0.55 - z * 0.45); return V(x, groundAt(x, z) + rand(0.2, 0.75), z); });
+const mark = mesh(new THREE.TorusGeometry(0.15, 0.007, 8, 40), clipped(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 })), root); mark.visible = false; // where the player is pointing
+const dusk = new THREE.Mesh(new THREE.SphereGeometry(28, 16, 10), new THREE.MeshBasicMaterial({ color: 0x050920, transparent: true, opacity: 0, side: THREE.BackSide, depthWrite: false })); dusk.renderOrder = -10; dusk.visible = false; scene.add(dusk); // darkens the room a little
+// What there is to catch. live: how it moves in its hiding place (seconds, position to change); call: the sound that gives it away
+const shell2 = mat(0x2f8f8a, { roughness: 0.25 }), husk = mat(0xc08a4e), huskDark = mat(0x8a5c36), luna = mat(0xc9f0cf);
+const PREY = [
+  { thing: 'a cricket', title: 'Crunchy!', fact: 'A cricket! Owls hear so well that some can hunt in total darkness.', call: p => sfx.chirp(p), live: (t, p) => { p.y += 0.13 + 0.2 * Math.max(0, Math.sin(t % 2.6 / 0.45 * Math.PI)) * (t % 2.6 < 0.45 ? 1 : 0); p.z += 0.14; },
+    make: g => {
+      mesh(ball, husk, g, [0, 0, -0.004], [0.0085, 0.0075, 0.02]); mesh(ball, huskDark, g, [0, 0.004, -0.008], [0.0078, 0.0052, 0.018]); mesh(ball, huskDark, g, [0, 0.001, 0.0185], [0.0078, 0.0078, 0.007]);
+      [-1, 1].forEach(s => { mesh(bead, black, g, [s * 0.0058, 0.003, 0.0225], [0.002, 0.0024, 0.002]); limb(g, [s * 0.002, 0.006, 0.023], [s * 0.014, 0.02, 0.043], 0.0007, 0.0004, huskDark);
+        limb(g, [s * 0.007, 0, -0.002], [s * 0.015, 0.015, -0.017], 0.0034, 0.0015, husk); limb(g, [s * 0.015, 0.015, -0.017], [s * 0.017, -0.01, -0.025], 0.0013, 0.0009, huskDark); [0.004, 0.013].forEach(z => limb(g, [s * 0.006, -0.002, z], [s * 0.016, -0.01, z + 0.004], 0.0012, 0.0008, huskDark)); });
+    } },
+  { thing: 'a moth', title: 'Caught a moth!', fact: 'Soft feathers let owls fly almost without a sound.', call: p => sfx.flutter(p), live: (t, p) => { p.x += Math.sin(t * 1.7) * 0.12; p.y += 0.36 + Math.sin(t * 2.9) * 0.05; p.z += Math.cos(t * 1.3) * 0.08; },
+    make: g => {
+      mesh(ball, cloth, g, [0, 0, -0.002], [0.0058, 0.006, 0.0145]); mesh(ball, cloth, g, [0, 0.0015, 0.0135], [0.0052, 0.0052, 0.005]); [-1, 1].forEach(s => { mesh(bead, black, g, [s * 0.0038, 0.003, 0.0165], [0.0016, 0.0018, 0.0014]); limb(g, [s * 0.0015, 0.005, 0.016], [s * 0.0095, 0.011, 0.027], 0.0009, 0.0005, butter); });
+      return [-1, 1].map(s => { const w = new THREE.Group(); w.position.x = s * 0.003; g.add(w); mesh(bead, luna, w, [s * 0.021, 0, 0.0055], [0.0225, 0.0013, 0.0125], [0, -s * 0.35, 0]); mesh(bead, luna, w, [s * 0.0135, -0.0004, -0.0135], [0.0125, 0.0012, 0.0165], [0, s * 0.35, 0]); mesh(bead, petal, w, [s * 0.026, 0.0012, 0.0065], [0.0042, 0.0008, 0.0042]); mesh(bead, butter, w, [s * 0.014, 0.0009, -0.014], [0.0036, 0.0008, 0.0036]); fuse(w); return w; });
+    } },
+  { thing: 'a beetle', title: 'A shiny beetle!', fact: 'Small owls love beetles, crickets and moths.', call: p => sfx.buzz(p), live: (t, p) => { p.x += Math.sin(t * 0.9) * 0.05; p.y += 0.12 + Math.sin(t * 0.8) * 0.05; p.z += 0.15; },
+    make: g => {
+      mesh(ball, shell2, g, [0, 0.002, -0.004], [0.0145, 0.0115, 0.0185]); mesh(bead, black, g, [0, 0.0045, -0.005], [0.0007, 0.0095, 0.0178]); mesh(ball, shell2, g, [0, 0.001, 0.0125], [0.0105, 0.0085, 0.0075]); mesh(ball, black, g, [0, 0, 0.0195], [0.0065, 0.0058, 0.005]);
+      [-1, 1].forEach(s => { limb(g, [s * 0.003, 0.002, 0.022], [s * 0.008, 0.007, 0.032], 0.0012, 0.0007, huskDark); [-0.012, 0, 0.011].forEach(z => limb(g, [s * 0.01, -0.002, z], [s * 0.021, -0.011, z * 1.5], 0.0013, 0.0009, huskDark)); });
+    } },
+].map(p => { const g = new THREE.Group(); g.visible = false; root.add(g); p.wings = p.make(g) ?? []; fuse(g); g.traverse(o => { if (o.isMesh) o.material = clipped(o.material); }); return { ...p, g }; });
+
 /* ---------- Caption panel ---------- */
 const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 380;
 const cx = cv.getContext('2d'), panelTex = new THREE.CanvasTexture(cv); panelTex.colorSpace = THREE.SRGBColorSpace; panelTex.anisotropy = 4;
-const panelHome = V(0, 0.37, -0.12), panelAt = panelHome.clone(); // where the panel should be: over the nest, unless the player has turned away from it
+const NEST_SIGN = V(0, 0.37, -0.12), panelHome = NEST_SIGN.clone(), panelAt = panelHome.clone(); // where the panel should be: over the nest (or the night window), unless the player has turned away from it
+let homeTurn = 0, homeSize = 1; // which way it faces there, and how big it is
+function hang(p, turn, size) { if (!panelAt.equals(panelHome) || panelAt.distanceTo(p) > 0.001) panelAt.copy(p); panelHome.copy(p); homeTurn = turn; homeSize = size; }
 const panel = mesh(new THREE.PlaneGeometry(0.5, 0.5 * 380 / 1024), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }), root, [0, 0.37, -0.12]);
 let capKey = '';
 // The panel lives over the nest. Players who turn away and can't see it get it in front of them once they stop turning; it never chases a moving head.
@@ -509,16 +636,16 @@ function bringPanel(dir) { // about a meter in front, a little below or above ey
 }
 function movePanel(dt) {
   const at = panel.position, ink = panel.material;
-  if (!renderer.xr.isPresenting) { at.copy(panelHome); panelAt.copy(panelHome); panel.rotation.set(0, 0, 0); ink.opacity = 1; return; }
+  if (!renderer.xr.isPresenting) { at.copy(panelHome); panelAt.copy(panelHome); panel.rotation.set(0, 0, 0); panel.scale.setScalar(homeSize); ink.opacity = 1; return; }
   sign.turning += (gaze.angleTo(sign.was) / Math.max(dt, 0.004) - sign.turning) * (1 - Math.exp(-6 * dt)); sign.was.copy(gaze);
-  const wide = handheld ? 0.3 : 0.6, front = headPos.clone().sub(panelHome).normalize().z > 0.25, home = panelAt.equals(panelHome); // front: standing where the panel over the nest can be read
+  const wide = handheld ? 0.3 : 0.6, front = headPos.clone().sub(panelHome).normalize().dot(V(Math.sin(homeTurn), 0, Math.cos(homeTurn))) > 0.25, home = panelAt.equals(panelHome); // front: standing where the panel over the nest can be read
   if (sign.key !== capKey) { sign.key = capKey; sign.read = 0; }
   if (offTo(at) < wide && (front || !home)) { sign.read += dt; sign.lost = 0; } else if (sign.turning < 0.6) sign.lost += dt;
   if (state !== 'ready' && !trial && sign.lost > (sign.read < 1.5 ? 1 : state === 'hide' ? 2.5 : Infinity)) bringPanel(gaze); // something new to read, or a player who may be lost
   sign.back = !home && front && offTo(panelHome) < 0.4 && !(state === 'hide' && seek.phase === 'found') ? sign.back + dt : 0; if (sign.back > 0.8) panelAt.copy(panelHome);
   const jump = at.distanceTo(panelAt) > 0.25; ink.opacity = clamp(ink.opacity + (jump ? -5 : 4) * dt, 0, 1); // it fades out and in again somewhere else, rather than flying through the room
   if (!jump) at.lerp(panelAt, 1 - Math.exp(-5 * dt)); else if (!ink.opacity) at.copy(panelAt);
-  const away = at.distanceTo(panelHome) > 0.02; panel.rotation.set(away ? 0 : -0.08, away ? Math.atan2(headPos.x - at.x, headPos.z - at.z) : 0, 0);
+  const away = at.distanceTo(panelHome) > 0.02; panel.rotation.set(away ? 0 : homeSize > 1 ? 0.2 : -0.08, away ? Math.atan2(headPos.x - at.x, headPos.z - at.z) : homeTurn, 0, 'YXZ'); if (ink.opacity < 0.05 || !away) panel.scale.setScalar(away || at.distanceTo(panelAt) > 0.25 ? 1 : homeSize);
 }
 function caption(title, text, dots = -1) {
   if (trial && !trial.saying) return; // the smoothness test has the sign to itself
@@ -543,10 +670,10 @@ function placed(p) {
   const v = camera.worldToLocal(root.localToWorld(p.clone())), n = new PannerNode(ac, { panningModel: 'HRTF', positionX: v.x, positionY: v.y, positionZ: v.z, refDistance: 1, rolloffFactor: 0.4 });
   n.connect(ac.destination); return n;
 }
-function noise(dur, vol, out) {
+function noise(dur, vol, out, delay = 0) {
   if (!ac) return; const b = ac.createBuffer(1, ac.sampleRate * dur, ac.sampleRate), d = b.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = rand(-1, 1) * vol * Math.sin(Math.PI * i / d.length) * (0.5 + 0.5 * Math.sin(i / ac.sampleRate * 70));
-  const s = ac.createBufferSource(), f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800; s.buffer = b; s.connect(f).connect(out); s.start();
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800; s.buffer = b; s.connect(f).connect(out); s.start(ac.currentTime + delay);
 }
 function tone(f0, f1, dur, vol = 0.12, type = 'sine', delay = 0, out = ac?.destination) {
   if (!ac) return; const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
@@ -558,7 +685,12 @@ const PENTA = [523, 587, 659, 784, 880, 1047];
 const sfx = {
   hoot: (vol = 1) => { const k = 1.7 - O.grow * 0.8, out = placed(headAt()); tone(400 * k, 440 * k, 0.16, 0.14 * vol, 'sine', 0, out); tone(430 * k, 330 * k, 0.4, 0.16 * vol, 'sine', 0.24, out); },
   coo: () => { const out = placed(headAt()); [0, 0.13, 0.26, 0.39].forEach((d, i) => tone(350 + i * 14, 320 + i * 14, 0.15, 0.07, 'sine', d, out)); },
-  rustle: p => noise(0.45, 0.12, placed(p)), whoosh: p => noise(0.25, 0.06, placed(p)),
+  rustle: (p, vol = 0.12) => noise(0.45, vol, placed(p)),
+  chirp: p => { const out = placed(p); [0, 0.05, 0.1, 0.32, 0.37, 0.42, 0.7, 0.75, 0.8].forEach(d => tone(4300, 4150, 0.04, 0.14, 'sine', d, out)); },
+  flutter: p => { const out = placed(p); for (let i = 0; i < 9; i++) noise(0.05, 0.3, out, 0.1 + i * 0.07); },
+  buzz: p => { const out = placed(p); tone(190, 230, 0.35, 0.09, 'sawtooth', 0.15, out); tone(230, 180, 0.3, 0.08, 'sawtooth', 0.6, out); },
+  far: p => { const out = placed(p); tone(300, 320, 0.2, 0.3, 'sine', 0, out); tone(320, 250, 0.5, 0.32, 'sine', 0.35, out); }, // another owl, far away
+  whoosh: p => noise(0.25, 0.06, placed(p)),
   squeak: p => { const out = placed(p); tone(1150, 1900, 0.07, 0.07, 'triangle', 0, out); tone(1900, 1300, 0.09, 0.06, 'triangle', 0.075, out); },
   crack: () => { tone(1800, 300, 0.05, 0.08, 'square'); tone(1300, 200, 0.06, 0.06, 'square', 0.06); },
   grab: () => tone(500, 760, 0.09, 0.08), munch: () => [0, 0.13, 0.26].forEach(d => tone(260, 140, 0.08, 0.1, 'triangle', d)),
@@ -655,6 +787,7 @@ const seek = { round: 0, phase: 'grow', t: 0, look: 0, held: 0, hoot: 0, trail: 
 const seekTo = phase => { seek.phase = phase; seek.t = seek.look = seek.held = seek.hoot = 0; seek.trail = null; };
 const endSeek = () => { trees.forEach(t => { t.sizeTo = 0; }); O.sizeTo = 1.4; };
 function reset() {
+  Object.assign(hunt, { phase: null, eye: null, hand: null, ride: null, size: 0, dark: 0, done: 0 }); animateNight(0); hang(NEST_SIGN, 0, 1); panel.scale.setScalar(1);
   endSeek(); trees.forEach(t => { t.size = 0; }); seek.round = 0; seekTo('grow'); panel.position.copy(panelHome); panelAt.copy(panelHome);
   go('ready'); warm = perch = fed = caught = both = 0;
   egg.visible = true; egg.position.set(0, 0.045, 0); egg.scale.setScalar(1); eggTop.visible = true; eggTop.position.set(0, 0, 0); eggTop.rotation.set(0, 0, 0); eggBottom.scale.setScalar(1); crackDots.visible = true; crackDots.count = 0; shellMat.emissiveIntensity = 0;
@@ -767,13 +900,15 @@ function update(dt) {
     hideAndSeek(dt, hs, clicked, guide, touch);
   } else if (state === 'finale') {
     if (T < 6) { // victory loop stays on the far side of the nest, never behind or into the player
-      caption('Well done!', 'Watch it fly!', 5);
+      caption('Well done!', 'Watch it fly!', 5); if (T > 2 && T - dt <= 2) warmUp();
       const a = T * 2.1; O.target.set(Math.sin(a) * 0.45, 0.22 + Math.sin(T * 1.5) * 0.1, -0.5 + Math.cos(a) * 0.35);
       // Fireworks on the opposite side from the owl. Keep them off its body: a trail from there looks like droppings.
       if (Math.floor(T / 0.35) > Math.floor((T - dt) / 0.35)) burst(V((O.pos.x > 0 ? -1 : 1) * rand(0.15, 0.4), rand(0.36, 0.52), rand(-0.6, -0.3)), 26, GOLD, 0.35);
-    } else {
+    } else if (hunt.phase) nightHunt(dt, hs, clicked, guide, ctrl, touch);
+    else {
       if (T - dt < 6) setTimeout(() => sfx.hoot(), 1200);
       if (playAgain(dt, hs)) { reset(); return; }
+      if (!asking && pushed(dusky, dt, hs)) { startHunt(); return; }
       const pal = freePlay(dt, hs), first = name.split(' ')[0];
       const carried = hats.find(x => x.by); if (carried) guide(wearAt(carried), 0.8);
       const squeeze = ctrl ? 'Squeeze the trigger' : 'Pinch';
@@ -793,9 +928,9 @@ function update(dt) {
         : hs.length < 2 ? (ctrl ? 'Squeeze the trigger' : 'Pinch') + ' to send it home. Then reach out and pet it.'
         : sat < 6 ? 'Try petting it with your other hand.' : (ctrl ? 'Squeeze the trigger' : 'Pinch') + ' or lower your hand to send it home.', 5);
       else if (T < 13) caption('Meet ' + name + '!', touch ? 'You raised an owl!' : 'You reached, held, pointed and looked around: you know VR now!', 5);
-      else caption('Stay and play', (touch ? 'Pet ' + first + ', drag the toy mouse, ' : 'Pet ' + first + ', hold out a hand, toss the toy mouse, ') + (found ? 'or try on hats.' : 'or find its favorite hat.'), 5);
+      else caption('Stay and play', 'Pet ' + first + (touch ? ', drag the toy mouse, ' : ', hold out a hand, toss the mouse, ') + (found ? 'try on hats, ' : 'find its favorite hat, ') + 'or go on a night hunt.', 5);
       if (!O.petTo && !buddy && !carried && !wow && !asking && toy.mode === 'home' && T > 13 && T < 90) { // show the hats first, then the toy, until each has been tried
-        if (!tried && T < 45) guide(hats[0].g.position.clone().add(V(0, 0.025, 0)), 0.9); else if (!toy.fetched) guide(toy.g.position, 0.9);
+        if (!tried && T < 45) guide(hats[0].g.position.clone().add(V(0, 0.025, 0)), 0.9); else if (!toy.fetched && T < 70) guide(toy.g.position, 0.9); else if (!hunt.done) guide(dusky.g.position, 1.7);
       }
       if (idle > 90) reset();
     }
@@ -860,10 +995,10 @@ function pushed(b, dt, hs) {
   b.wait = Math.max(0, b.wait - dt);
   const local = p => b.g.worldToLocal(root.localToWorld(p.clone())), over = (p, slop) => Math.abs(p.x) < BTN.w / 2 + slop && Math.abs(p.y) < BTN.h / 2 + slop;
   let hot = false, push = 0;
-  if (branchSize > 0.8) for (const h of hs) {
+  if (b.out > 0.8) for (const h of hs) {
     const t = local(h.tip);
     // Hands that are busy with the owl, a hat or the toy don't count, even if they happen to point this way.
-    if ((h === buddy && sat) || (h.wait && !asking) || h.done || carrying(h) || h.petting || (!h.flat && (gap(h, O.pos.clone().add(V(0, 0.09 * O.size, 0))) < 0.2 || nearThing(h)))) { b.ahead.delete(h); continue; }
+    if ((h === buddy && sat) || (h.wait && !asking) || h.done || carrying(h) || h.petting || (!h.flat && (gap(h, O.pos.clone().add(V(0, 0.09 * O.size, 0))) < 0.2 || (nearThing(h) && !inZone(b, h.pos))))) { b.ahead.delete(h); continue; }
     const o = local(h.origin), d = local(h.origin.clone().add(h.dir)).sub(o), k = (BTN.front - o.z) / d.z, aimed = d.z < 0 && k > 0 && over(o.addScaledVector(d, k), h.flat ? 0.006 : 0.012);
     const touching = !h.flat && touches(b, h); if (aimed || touching) { hot = h.hot = true; if (h === buddy) buddy = null; } // pointing here is not an invitation to the owl
     let poked = false; if (!h.flat) { // a fingertip or controller tip that comes from the front and pushes in
@@ -914,6 +1049,12 @@ function dressUp(dt, hs) {
   for (const h of hands) if (!h.pinch) h.done = false;
   return hats.find(x => x.by) ?? null;
 }
+function enjoy(petter, middle, dt) { // the owl likes being stroked
+  if (!petter) { cooed = Math.min(cooed, 0.15); return; }
+  const to = petter.flat ? petter.origin.clone().addScaledVector(petter.dir, middle.clone().sub(petter.origin).dot(petter.dir)) : petter.pos;
+  O.lean = to.clone().sub(middle).applyAxisAngle(V(0, 1, 0), -O.yaw).x >= 0 ? -1 : 1; // tip the head toward the hand
+  cooed -= dt; if (cooed <= 0) { cooed = 1.7; sfx.coo(); burst(headAt().add(V(0, 0.07 * O.size, 0)), 5, PINK, 0.14); }
+}
 // After the game: the owl flies to a hand held out and still, enjoys being stroked, and can be dressed up. Returns what is going on, for the caption, or null.
 function freePlay(dt, hs) {
   const middle = O.pos.clone().add(V(0, 0.09 * O.size, 0)), near = h => gap(h, middle), hadBuddy = buddy, away = playFetch(dt, hs), carried = dressUp(dt, hs); if (away) buddy = null;
@@ -957,13 +1098,119 @@ function freePlay(dt, hs) {
   if (toy.mode === 'down') O.target.copy(toy.stand); if (toy.mode === 'down' || O.pos.length() > 0.7) route();
   const landed = buddy && aboard(buddy);
   O.petTo = petter ? 1 : 0; idle = petter || buddy || carried || wow || asking || toy.mode !== 'home' ? 0 : idle + dt;
-  if (petter) {
-    const to = petter.flat ? petter.origin.clone().addScaledVector(petter.dir, middle.clone().sub(petter.origin).dot(petter.dir)) : petter.pos;
-    O.lean = to.clone().sub(middle).applyAxisAngle(V(0, 1, 0), -O.yaw).x >= 0 ? -1 : 1; // tip the head toward the hand
-    cooed -= dt; if (cooed <= 0) { cooed = 1.7; sfx.coo(); burst(headAt().add(V(0, 0.07 * O.size, 0)), 5, PINK, 0.14); }
-  } else cooed = Math.min(cooed, 0.15);
+  enjoy(petter, middle, dt);
   return carried ? 'carry' : toy.by ? 'toy' : away ? 'fetch' : wow ? 'wow' : petter ? 'pet' : offering ? 'offer' : toy.mode === 'beak' ? (landed ? 'gift' : toy.due ? 'back' : 'keep') : landed ? 'perch' : null;
 }
+// phase: null (no hunt), open, listen (something rustles), fly, catch, back (to the player's hand), eat, dawn, close
+const hunt = { phase: null, t: 0, round: 0, order: [], spots: [], prey: null, home: V(), eye: null, hand: null, ride: null, clue: 0, miss: 0, held: 0, size: 0, dark: 0, big: 0, aimed: false, done: 0 };
+const huntTo = phase => { hunt.phase = phase; hunt.t = 0; };
+const shuffled = a => a.map(x => [Math.random(), x]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+const swaps = []; // what wears its cut-off material during a hunt
+function cutByWindow(on) {
+  if (on === swaps.length > 0) return;
+  if (on) [owl, sparks].forEach(g => g.traverse(o => { if (o.isMesh) { swaps.push([o, o.material]); o.material = clipped(o.material); } }));
+  else swaps.splice(0).forEach(([o, m]) => { o.material = m; });
+}
+function warmUp() { // gets the graphics card ready while the owl does its victory loop, so opening the window doesn't make the picture stutter
+  cutByWindow(true); try { renderer.compileAsync(scene, camera).catch(() => {}); } catch { /* it gets ready later instead */ } cutByWindow(false);
+}
+function startHunt() {
+  if (toy.mode !== 'home') toyMode('home'); toy.by = null; toy.due = false; hats.forEach(x => { x.by = null; }); buddy = null; wow = O.petTo = 0; hands.forEach(h => { h.petting = false; h.wait = 0; });
+  Object.assign(hunt, { round: 0, order: shuffled(PREY), spots: [...shuffled(SPOTS.slice(0, 3)).slice(0, HUNTS - 1), pick(SPOTS.slice(3))], eye: null, hand: null, ride: null, prey: null });
+  if (renderer.xr.isPresenting) { // on the far side of the nest, at about eye level, with the sign over its top edge
+    const way = headPos.clone().negate().setY(0); if (way.length() < 0.25 || way.length() > 1.2) way.copy(gaze).setY(0); if (way.length() < 0.1) way.set(0, 0, -1); way.normalize();
+    night.position.copy(headPos).addScaledVector(way, handheld ? 1.7 : 1.35).setY(Math.max(headPos.y - 0.12, 0.65 - root.position.y)); night.rotation.y = Math.atan2(-way.x, -way.z); night.scale.setScalar(1); night.updateMatrix();
+    hang(intoRoom(V(0, PANE + 0.03, 0.08)), night.rotation.y, 1.6);
+  } else { night.position.set(0, 0.115, -0.42); night.rotation.y = 0; night.scale.setScalar(0.52); night.updateMatrix(); hang(V(0, 0.43, -0.12), 0, 0.75); }
+  view.dawn.value = 0; leave.wait = 1.2; leave.going = 0; leave.ahead.clear(); cutByWindow(true); huntTo('open');
+}
+function endHunt() { // back to the nest, with the hats, the toy and the buttons
+  hunt.phase = hunt.eye = hunt.hand = hunt.ride = null; hunt.done++; idle = 0; hands.forEach(h => { h.wait = 3; h.fresh = false; }); hang(NEST_SIGN, 0, 1);
+}
+function nextPrey() { hunt.prey = hunt.order[hunt.round % PREY.length]; hunt.home.copy(inMeadow(hunt.spots[hunt.round])); Object.assign(hunt, { clue: 0.6, miss: 0, eye: null, held: 0 }); huntTo('listen'); }
+function ride(points) { const c = new THREE.CatmullRomCurve3(points, false, 'centripetal'); hunt.ride = { c, t: 0, time: Math.max(0.9, c.getLength() / (1.55 * Math.max(0.6, night.scale.x))) }; }
+const gate = (z, x = 0) => intoRoom(V(clamp(x * 0.12, -0.15, 0.15), -0.12, z)); // through the middle of the window
+function nightHunt(dt, hs, clicked, guide, ctrl, touch) {
+  const first = name.split(' ')[0], p = hunt.prey, middle = O.pos.clone().add(V(0, 0.09 * O.size, 0)), squeeze = pointing ? 'pinch' : touch ? 'tap' : ctrl ? 'squeeze the trigger' : 'pinch', still = () => hunt.phase === 'listen' || hunt.phase === 'eat'; hunt.t += dt; idle = 0; mark.visible = false;
+  hands.forEach(h => { h.hot = false; h.wait = Math.max(0, h.wait - dt); if (!h.pinch) h.done = false; });
+  if (still() || hunt.phase === 'back') { if (pushed(leave, dt, hs)) { hunt.eye = null; huntTo('close'); } } else pushed(leave, dt, []);
+  // The hand it sits on. While something rustles, only the hand it already sits on counts, or it would fly to every hand that points.
+  if (hunt.hand && !(hunt.hand.active && hunt.hand.pos.y > headPos.y - 0.62 && hunt.hand.pos.distanceTo(headPos) > 0.14)) hunt.hand = null;
+  const rest = () => { if (hunt.hand) O.target.copy(hunt.hand.pos).add(V(0, 0.022, 0)); else O.target.copy(intoRoom(PERCH_AT.clone())); };
+  for (const h of hands) h.petting = !touch && still() && h.active && h !== hunt.hand && !O.flying && !h.hot && gap(h, middle) < (h.petting ? 0.21 : 0.16);
+  const petter = hs.find(h => h.petting); O.petTo = petter ? 1 : 0; enjoy(petter, middle, dt);
+  if (hunt.phase === 'open') {
+    caption('Night hunt', 'It is getting dark. A window opens to the meadow...', 5); rest();
+    if (hunt.t > 1.3 && hunt.t - dt <= 1.3) sfx.far(intoRoom(V(2, 0.4, -8))); if (hunt.t > 2.5 && hunt.t - dt <= 2.5) sfx.hoot();
+    if (hunt.t > 3.6) nextPrey();
+  } else if (hunt.phase === 'listen') {
+    rest(); const at = p.g.position; hunt.miss = Math.max(0, hunt.miss - dt); hunt.clue -= dt; if (hunt.clue <= 0) { hunt.clue = 2.6; view.rustle.value.set(hunt.home.x, hunt.home.z, 1); sfx.rustle(at, 0.3); p.call(at); }
+    if (hunt.t > 1.4) hunt.eye = at; // owls hear it first: watch where it looks
+    if (hunt.miss) caption('Not there', 'Listen for the rustle, and watch the grass.', 5);
+    else caption(hunt.round ? 'Listen again' : 'Listen', (hunt.round ? 'Where is it now? ' : 'Something is rustling in the grass. ') + (pointing ? 'Look at it and pinch' : touch ? 'Tap it' : 'Point at it and ' + squeeze) + ' to send ' + first + '.', 5);
+    let best = null; // the hand that points closest to it, and how far off that is
+    for (const h of hs) {
+      if (h.petting || h.hot || h.done) continue; const off = h.dir.angleTo(at.clone().sub(h.origin)), on = off < (h.flat ? 0.1 : 0.15);
+      const o = h.origin.clone().applyMatrix4(paneNow), d = h.origin.clone().add(h.dir).applyMatrix4(paneNow).sub(o), k = d.y < -0.02 ? (-0.8 - o.y) / d.y : 0, ground = k > 0 ? o.addScaledVector(d, k) : null; // the spot in the grass it points at
+      const inside = ground && ground.z < -0.3 && ground.z > -9; if ((on || inside) && (!best || off < best.off)) best = { h, off, on, spot: on ? at.clone() : intoRoom(ground) };
+      if (h.down) { if (on) { send(); return; } if (inside) { hunt.miss = 2.6; hunt.clue = Math.min(hunt.clue, 0.5); sfx.rustle(intoRoom(ground.clone()), 0.1); } }
+    }
+    if (best) { mark.visible = true; if (hunt.aimed !== null && mark.position.distanceTo(best.spot) > 3) mark.position.copy(best.spot); mark.position.lerp(best.spot, 1 - Math.exp(-14 * dt)); mark.scale.setScalar((best.on ? pulseOf(1.25) : 1) * night.scale.x); mark.lookAt(headW); mark.material.color.set(best.on ? 0xffd95a : 0xbfd2ff); }
+    if (hunt.t > 40) send(); // nobody gets stuck here: it goes by itself
+  } else if (hunt.phase === 'fly') {
+    caption('Go, ' + first + '!', 'Shhh... watch it glide.', 5);
+    if (!hunt.ride) { const at = p.g.position; burst(at, 10, GREEN, 0.25); burst(at, 14, GOLD, 0.3); sfx.rustle(at, 0.3); sfx.chime(hunt.round + 1); view.rustle.value.z = 1; hunt.eye = null; huntTo('catch'); }
+  } else if (hunt.phase === 'catch') {
+    O.target.copy(O.pos); caption('Got it!', first + ' caught ' + p.thing + '!', 5);
+    if (hunt.t > 0.8) { const h = hunt.home; ride([O.pos.clone(), intoRoom(V(h.x * 0.8, h.y + 0.75, h.z * 0.72)), gate(-0.4, h.x), gate(0.3)]); huntTo('back'); }
+  } else if (hunt.phase === 'back') {
+    const h = touch ? null : nearestHand(hs.filter(x => !x.hot), true); hunt.hand = h ?? null; rest();
+    caption('Got it!', first + ' is bringing you ' + p.thing + '. ' + (touch ? '' : 'Hold out your hand!'), 5);
+    if (!h && !touch) guide(headPos.clone().addScaledVector(V(0, 0, -1).applyAxisAngle(V(0, 1, 0), night.rotation.y), 0.42).add(V(0, -0.25, 0)), 1.1);
+    const landed = !hunt.ride && O.pos.distanceTo(O.target) < (O.flying ? 0.06 : 0.2); hunt.held = landed && (h || touch || hunt.t > 11) ? hunt.held + dt : 0; if (hunt.held > 0.5) huntTo('eat');
+  } else if (hunt.phase === 'eat') {
+    rest(); caption(p.title, p.fact, 5);
+    if (hunt.t > 0.7 && hunt.t - dt <= 0.7) { sfx.munch(); O.chew = 1; O.hop = 0.5; } if (hunt.t > 1.5 && hunt.t - dt <= 1.5) { burst(mouthAt(), 10, GOLD, 0.15); sfx.coo(); }
+    if (hunt.t > 4.2) { hunt.round++; if (hunt.round < HUNTS) nextPrey(); else { huntTo('dawn'); sfx.win(); burst(headAt(), 25, GOLD); } }
+  } else if (hunt.phase === 'dawn') {
+    caption('Good hunting!', 'The sun is coming up. Time for owls to rest.', 5); if (hunt.t < 2) rest(); else O.target.set(0, 0, 0); if (hunt.t > 2.4 && hunt.t - dt <= 2.4) sfx.hoot();
+    if (hunt.t > 5.5) huntTo('close');
+  } else if (hunt.phase === 'close') {
+    O.target.set(0, 0, 0); if (O.pos.clone().applyMatrix4(paneNow).z < 0) { hunt.ride = null; O.pos.set(0, 0, 0); O.vel.set(0, 0, 0); O.size = 0; } // never left behind in the meadow
+    if (hunt.t > 0.9) endHunt();
+  }
+}
+function send() {
+  const at = hunt.prey.g.position.clone(), h = hunt.home; hunt.miss = 0; hunt.hand = null; hunt.eye = at; O.hop = 0.6; sfx.whoosh(O.pos);
+  ride([O.pos.clone(), gate(0.28), gate(-0.4, h.x), intoRoom(V(h.x * 0.85, h.y + 0.8, h.z * 0.75)), at.clone().add(V(0, -0.02, 0))]); huntTo('fly');
+}
+const pulseOf = k => k * (1 + Math.sin(clock * 7) * 0.1), paneNow = new THREE.Matrix4(), DAYLIGHT = [air.color.clone(), sun.color.clone()], MOONLIGHT = [new THREE.Color(0xa9bbf5), new THREE.Color(0xb9ccff)];
+function animateNight(dt) { // the window, the light in the room, and everything that moves in the meadow
+  const { phase } = hunt, on = phase && phase !== 'close', dark = on && phase !== 'dawn' ? 1 : 0;
+  hunt.size = clamp(hunt.size + (on && (phase !== 'open' || hunt.t > 0.7) ? 0.75 : on ? 0 : -1.4) * dt, 0, 1); hunt.dark = clamp(hunt.dark + (dark ? 0.6 : -0.45) * dt, 0, 1);
+  const k = ss(hunt.dark, 0, 1); dusk.visible = k > 0; dusk.position.copy(headW); dusk.material.opacity = 0.42 * k;
+  air.intensity = 2.3 - 0.6 * k; sun.intensity = 2.2 - 0.4 * k; air.color.lerpColors(DAYLIGHT[0], MOONLIGHT[0], k); sun.color.lerpColors(DAYLIGHT[1], MOONLIGHT[1], k);
+  night.visible = hunt.size > 0; if (!night.visible) { cutByWindow(false); PREY.forEach(p => { p.g.visible = false; }); mark.visible = false; return; }
+  const u = hunt.size - 1, big = 1 + 2.2 * u ** 3 + 1.2 * u ** 2; hunt.big = Math.max(0.001, big); frame.scale.setScalar(hunt.big); // opens with a little spring
+  night.updateMatrix(); paneNow.copy(night.matrix).invert(); night.updateWorldMatrix(true, false); view.pane.value.copy(night.matrixWorld).invert(); view.opening.value = PANE * hunt.big; view.time.value = clock % 1000;
+  view.rustle.value.z *= Math.exp(-3.2 * dt); if (phase === 'dawn') view.dawn.value = ss(hunt.t, 0.2, 4);
+  const p = hunt.prey, helping = phase === 'listen' && hunt.t > HINT_SECONDS + 1;
+  PREY.forEach(x => { x.g.visible = x === p && ['listen', 'fly', 'catch', 'back', 'eat'].includes(phase) && !(phase === 'eat' && hunt.t > 1.7); });
+  if (p?.g.visible) {
+    const g = p.g; p.wings.forEach((w, i) => { w.rotation.z = (i ? 1 : -1) * (phase === 'listen' || phase === 'fly' ? 0.35 + Math.sin(clock * 26) * 0.65 : -0.95 + Math.sin(clock * 9) * 0.15); });
+    if (phase === 'listen' || phase === 'fly') { const at = hunt.home.clone(); if (phase === 'listen') { p.live(hunt.t, at); g.position.copy(intoRoom(at)); } g.rotation.set(-0.35, night.rotation.y + 0.9 + Math.sin(hunt.t * 0.7) * 0.5, 0, 'YXZ'); g.scale.setScalar(2.8 * night.scale.x); }
+    else { // in the owl's beak
+      const small = phase === 'eat' ? 1.1 * (1 - ss(hunt.t, 0.8, 1.6)) : 1.1; g.scale.setScalar(Math.max(0.001, THREE.MathUtils.lerp(g.scale.x, small, 1 - Math.exp(-7 * dt)))); g.rotation.set(0.25, owl.rotation.y + head.rotation.y + Math.PI / 2, 0.12, 'YXZ'); g.position.copy(mouthAt(grip));
+    }
+  }
+  flyAt.forEach((f, i) => {
+    const h = flyHome[i], t = clock * 0.6 + i * 2.4, to = V(h.x + Math.sin(t) * 0.22, h.y + Math.sin(t * 1.7) * 0.1, h.z + Math.cos(t * 0.8) * 0.2);
+    if (helping && i % 2) { const a = clock * 1.5 + i * 0.7; to.set(hunt.home.x + Math.cos(a) * 0.17, hunt.home.y + 0.36 + Math.sin(a * 2 + i) * 0.07, hunt.home.z + 0.1 + Math.sin(a) * 0.12); }
+    if (f.lengthSq()) f.lerp(to, 1 - Math.exp(-1.6 * dt)); else f.copy(to);
+    tmpO.position.copy(f); tmpO.rotation.set(0, t, 0); tmpO.scale.setScalar((0.35 + 0.65 * Math.max(0, Math.sin(clock * 1.9 + i * 1.9))) * (1 - 0.9 * view.dawn.value)); tmpO.updateMatrix(); flies.setMatrixAt(i, tmpO.matrix);
+  }); flies.instanceMatrix.needsUpdate = true;
+}
+
 // The free hand closest to the owl. raised = ignore hands resting in a lap or at someone's side.
 function nearestHand(hs, raised = false) {
   return hs.filter(h => h.pos.distanceTo(headPos) > 0.22 && (!h.flat || h.pinch) && (!raised || h.flat || h.pos.y > headPos.y - 0.58)).sort((a, b) => a.pos.distanceTo(O.pos) - b.pos.distanceTo(O.pos))[0];
@@ -982,7 +1229,9 @@ function animateOwl(dt) {
   // Smooth flight: speed capped, slows near the target
   const to = O.target.clone().sub(O.pos), dist = to.length();
   const want = to.multiplyScalar(dist > 1e-4 ? Math.min(dist * 3.5, toy.mode === 'down' || toy.mode === 'beak' ? 1.3 : 0.95) / dist : 0);
-  O.vel.lerp(want, 1 - Math.exp(-7 * dt)); O.pos.addScaledVector(O.vel, dt);
+  if (hunt.ride) { // on its way through the window it follows a planned path
+    const r = hunt.ride, was = O.pos.clone(); r.t += dt; r.c.getPointAt(ss(Math.min(1, r.t / r.time), 0, 1), O.pos); if (dt > 0) O.vel.copy(O.pos).sub(was).divideScalar(dt); if (r.t >= r.time) hunt.ride = null;
+  } else { O.vel.lerp(want, 1 - Math.exp(-7 * dt)); O.pos.addScaledVector(O.vel, dt); }
   const out = Math.hypot(O.pos.x, O.pos.z); if (O.pos.y < -0.06 && out < 0.23 && out > 0.001) { O.pos.x *= 0.23 / out; O.pos.z *= 0.23 / out; } // fly around the stump, not through it
   // Comfort: never fly into the player's face. In the nest it stays put, so players can lean in for a closer look.
   const away = headAt().sub(headPos), d = away.length(); if (renderer.xr.isPresenting && !nested() && d < 0.32 && d > 0.001) {
@@ -994,6 +1243,7 @@ function animateOwl(dt) {
   O.dance = Math.max(0, O.dance - dt); if (O.dance > 0.5) O.hop = Math.max(O.hop, 0.9); O.hop = Math.max(0, O.hop - dt * 0.9); if (!O.flying) owl.position.y += Math.abs(Math.sin(clock * 9)) * 0.02 * O.hop;
   // In the nest the body keeps facing the same way, so players can walk around it; see notice(). On a hand or in a tree it turns only when it is well off.
   if (O.flying) O.face = speed > 0.2 ? Math.atan2(O.vel.x, O.vel.z) : facing();
+  else if (hunt.eye) O.face = Math.atan2(hunt.eye.x - O.pos.x, hunt.eye.z - O.pos.z);
   else if (toy.mode === 'down' && !nested()) O.face = Math.atan2(toy.to.x - O.pos.x, toy.to.z - O.pos.z);
   else if (O.noticed || (!nested() && Math.abs(swing(facing() - O.face)) > (state === 'hide' ? 0.15 : 0.6))) O.face = facing();
   O.noticed = false;
@@ -1003,14 +1253,14 @@ function animateOwl(dt) {
   const breathe = 1 + Math.sin(clock * 2.4) * 0.015; body.scale.set(breathe, 2 - breathe, breathe);
   O.fan += ((O.flying ? 1 : O.hop * 0.7) - O.fan) * (1 - Math.exp(-9 * dt));
   wings.forEach((w, i) => {
-    const s = i ? 1 : -1, a = O.flying ? 1.45 + Math.sin(clock * 21) * 0.8 : 0.1 + O.hop * (0.7 + Math.sin(clock * 24) * 0.5);
+    const s = i ? 1 : -1, a = O.flying ? 1.45 + Math.sin(clock * 21) * (hunt.ride ? 0.22 : 0.8) : 0.1 + O.hop * (0.7 + Math.sin(clock * 24) * 0.5);
     w.rotation.z += (s * a - w.rotation.z) * (1 - Math.exp(-22 * dt)); w.scale.set(1, 0.7 + O.grow * 0.3, 0.75 + O.grow * 0.25); w.morphTargetInfluences[0] = O.fan;
   });
   tufts.forEach(t => t.scale.setScalar(0.45 + O.grow * 0.55)); tail.scale.setScalar(0.7 + O.grow * 0.3);
   feet.forEach(f => { f.rotation.x = O.flying ? 0.9 : 0; });
   // Head follows a held grasshopper or hat, otherwise the player, as far as it can comfortably turn. Beyond that it looks ahead.
   O.watch.lerp(headPos, 1 - Math.exp(-5 * dt)); // smoothed, so it doesn't nod along with every step
-  const held = hoppers.find(b => b.by) ?? hats.find(x => x.by) ?? (['held', 'air', 'down'].includes(toy.mode) ? toy : null), aim = (held ? held.g.position : O.watch).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
+  const held = hoppers.find(b => b.by) ?? hats.find(x => x.by) ?? (['held', 'air', 'down'].includes(toy.mode) ? toy : null), aim = (hunt.eye ?? (held ? held.g.position : O.watch)).clone().sub(headAt()).applyAxisAngle(V(0, 1, 0), -O.yaw);
   const side = Math.atan2(aim.x, aim.z); O.watching = Math.abs(side) < (O.watching ? 1.35 : 1.05);
   const hy = O.watching ? clamp(side, -1.05, 1.05) : 0, hp = O.watching ? clamp(-Math.atan2(aim.y, Math.hypot(aim.x, aim.z)), -0.5, 0.4) : 0, hk = 1 - Math.exp(-6 * dt);
   head.rotation.y += clamp((hy - head.rotation.y) * hk, -1.8 * dt, 1.8 * dt); head.rotation.x += (hp - body.rotation.x * 0.7 - head.rotation.x) * hk;
@@ -1028,7 +1278,7 @@ function animateSparks(dt) {
 /* ---------- Loop, resize, entering the headset ---------- */
 function fit() {
   if (renderer.xr.isPresenting) return; const a = innerWidth / innerHeight; renderer.setSize(innerWidth, innerHeight); camera.aspect = a;
-  const need = Math.max(0.68, 0.62 / a), dist = need / 2 / Math.tan(Math.PI / 8);
+  const need = Math.max(0.68, 0.78 / a), dist = need / 2 / Math.tan(Math.PI / 8);
   camera.position.set(0, 1.19 + dist * 0.12, dist); camera.lookAt(0, 1.165, 0); camera.updateProjectionMatrix();
 }
 addEventListener('resize', fit); reset(); placeRoot(); fit();
@@ -1068,16 +1318,16 @@ if (readout) {
 
 /* ---------- Smoothness test (only with ?fps) ---------- */
 // Shows the finished owl in different ways for a few seconds each and measures every one. Tells apart "the game is too heavy" from "the browser is slow".
-const TESTS = [ // [name, show the game?, picture size, smooth edges?]
-  ['Sign only', false, 1, true], ['Whole game', true, 1, true], ['Whole game, rough edges', true, 1, false], ['Whole game, 80% size', true, 0.8, true], ['Whole game, 60% size', true, 0.6, true], ['Sign only, 60% size', false, 0.6, true]];
+const TESTS = [ // [name, show the game?, picture size, smooth edges?, open the night window?]
+  ['Sign only', false, 1, true], ['Whole game', true, 1, true], ['Whole game, rough edges', true, 1, false], ['Whole game, 80% size', true, 0.8, true], ['Whole game, 60% size', true, 0.6, true], ['Sign only, 60% size', false, 0.6, true], ['Night hunt', true, 1, true, true]];
 let trial = null;
 function startTrial() {
-  const base = renderer.xr.getBaseLayer(), swaps = typeof XRWebGLLayer !== 'undefined' && base instanceof XRWebGLLayer; // some browsers can't change the picture size while running
-  setPace(0); pace.on = false; trial = { i: -1, t: 0, gaps: [], busy: 0, list: swaps ? TESTS : TESTS.slice(0, 2), done: [], base, size: [base.framebufferWidth ?? base.textureWidth, base.framebufferHeight ?? base.textureHeight] };
+  const base = renderer.xr.getBaseLayer(), canSwap = typeof XRWebGLLayer !== 'undefined' && base instanceof XRWebGLLayer; // some browsers can't change the picture size while running
+  setPace(0); pace.on = false; trial = { i: -1, t: 0, gaps: [], busy: 0, list: canSwap ? TESTS : TESTS.filter(t => t[2] === 1 && t[3]), done: [], base, size: [base.framebufferWidth ?? base.textureWidth, base.framebufferHeight ?? base.textureHeight] };
 }
 function nextTrial() {
   trial.i++; trial.t = 0; trial.gaps = []; trial.busy = 0; const now = trial.list[trial.i], s = renderer.xr.getSession(); if (!now) { s.end(); return; }
-  const [title, , size, smooth] = now, was = trial.list[trial.i - 1]; trial.saying = true; caption(`Test ${trial.i + 1} of ${trial.list.length}`, title + '. Slowly look left and right until the test ends.'); trial.saying = false;
+  if (now[4]) startHunt(); const [title, , size, smooth] = now, was = trial.list[trial.i - 1]; trial.saying = true; caption(`Test ${trial.i + 1} of ${trial.list.length}`, title + '. Slowly look left and right until the test ends.'); trial.saying = false;
   if (trial.list === TESTS && was && (was[2] !== size || was[3] !== smooth)) s.updateRenderState({ baseLayer: size === 1 && smooth ? trial.base : new XRWebGLLayer(s, renderer.getContext(), { alpha: true, depth: true, stencil: false, antialias: smooth, framebufferScaleFactor: size }) });
 }
 function watchTrial(gone, busy) {
@@ -1104,7 +1354,7 @@ function endTrial() { // the results wait on the page for when the headset view 
     ...done.map((d, i) => { const r = rating(d.gaps, rate); return `${i + 1}. ${d.title}: ${r.speed.toFixed(0)} per second, ${(r.late * 100).toFixed(0)}% late, ${(d.busy * 1000).toFixed(1)} ms`; })].join('\n') : 'The smoothness test stopped before the first result.';
 }
 let last = 0;
-const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateButtons(dt); animateToy(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
+const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateButtons(dt); animateToy(dt); animateNight(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
 renderer.setAnimationLoop((t, frame) => {
   const began = performance.now(), gone = (t - last) / 1000, dt = Math.min(0.05, gone || 0.016); last = t;
   step(dt); movePanel(dt);
@@ -1135,4 +1385,4 @@ const begin = async test => {
     : 'Could not start: ' + e.message; }
 };
 enter.onclick = () => begin(false); testing.onclick = () => begin(true);
-window.__owl = { step, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, button: again.g, buttons, eggPos, toy, get asking() { return asking; }, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, branch, owl, dressOwl, OWL_COLORS, get worn() { return worn; }, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
+window.__owl = { step, go, egg, hunt, night, view, startHunt, PREY, SPOTS, dusky, leave, mark, flies, dusk, air, sun, moonPos, PERCH_AT, get swapped() { return swaps.length; }, get panelScale() { return panel.scale.x; }, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, button: again.g, buttons, eggPos, toy, get asking() { return asking; }, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, branch, owl, dressOwl, OWL_COLORS, get worn() { return worn; }, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, btnPos, mouthAt, camera, V };
