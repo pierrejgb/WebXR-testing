@@ -1,7 +1,7 @@
 # Hatchling
 
 A WebXR mixed reality game for first-time headset users (Meta Quest 3 and Samsung Galaxy XR). The first time through takes 3-4 minutes. After that,
-players choose what to do from the Menu book for as long as they like.
+players choose what to do from a menu that grows on the tree for as long as they like.
 
 - `main.js`: the whole game. Settings such as grasshopper and star counts are at the top.
 - `build.mjs`: bundles everything into one file, `index.html`.
@@ -15,7 +15,7 @@ rebuilt `index.html`. The page needs HTTPS to start in a headset.
 Design rules: no accounts, nothing saved on the headset (an owl's link holds everything needed to bring it back), playable one-handed and seated, hands and
 controllers both supported, one new action taught per step, no artificial movement.
 
-Order of play: warm the egg, feed the owl, let it perch on your hand, hang stars, hide-and-seek, victory flight. Then the owl is grown and the Menu book
+Order of play: warm the egg, feed the owl, let it perch on your hand, hang stars, hide-and-seek, victory flight. Then the owl is grown and a Menu sign
 appears. In between activities the owl can be petted, and it comes when it is called.
 
 Calling the owl: with bare hands, hold one hand out open with the palm up, and the owl sits in it. Turning the hand over or lowering it sends the owl back to
@@ -27,14 +27,15 @@ that has been there for a moment, is roughly in view and makes sense (`doubt` an
 Leaving the headset view: the owl waits in its nest for ten minutes (`WAITS`), and the start page offers to keep playing. This is only kept while the page is
 open. In Wolvic on a Quest, pinching with the left palm toward the face is the Back gesture, which leaves the headset view. A page can't change that.
 
-Pointers: whenever pointing does something (stars, the night hunt and the Menu book), a short beam comes from the hand, with a dot where it lands. It is faint
+Pointers: whenever pointing does something (stars, the night hunt and the menu), a short beam comes from the hand, with a dot where it lands. It is faint
 while aimed at nothing in particular and fades close to a surface, where touching works better.
 
 Hands that can't be the player's are ignored: farther than an arm's reach from the headset (`REACH`), with impossible finger positions, or jumping around.
 
-The Menu book: a red book titled Menu leans on the nest. Poke it, point at it and squeeze or pinch, or press B or Y on a controller (again to close it). It opens
-in front of the player, wherever they are looking from, and a bookworm pops out and suggests something they haven't tried. It also opens by itself after the
-victory flight if nobody touches it, and after each finished game. One activity is out at a time:
+The menu: a small red Menu sign hangs from a twig beside the stump. Poke it, point at it and squeeze or pinch, or press B or Y on a controller (again to close
+it). A branch grows on each side of the owl with a sign for every activity, and a worm comes out beside one they haven't tried and suggests it. The owl and the nest
+stay in view. The branches grow toward the player, also from behind the nest. For a player who has turned away, the caption and a trail of sparkles lead back to
+the nest. The menu also opens by itself after the victory flight if nobody touches it, and after each finished game. One activity is out at a time:
 
 - Dress up: branches with hats and a scarf grow beside the nest.
 - Fetch: a shelf with a toy mouse.
@@ -42,9 +43,9 @@ victory flight if nobody touches it, and after each finished game. One activity 
 - Hide and seek: the same game with `HIDES_AGAIN` rounds, five trees and a new order every time. From the second round on, the player's eyes close for about two
   seconds while the owl hides (the room stays faintly visible), and then it can only be heard for a few seconds before it peeks out (`HIDDEN_SECONDS`).
 - Stars: the same game with `STARS_AGAIN` stars.
-- New egg: asks first. Keep playing is on the other page where New egg was, so pressing twice by accident doesn't restart. No answer also means keep playing.
+- New egg: asks first. Keep playing hangs where New egg was, so pressing twice by accident doesn't restart. No answer also means keep playing.
 
-Opening the book during a game doesn't stop it; its page then says Stop playing. Until the owl is grown there is no menu, and B and Y grab things like every other button.
+Opening the menu during a game doesn't stop it; the sign of that game then says Stop playing. Until the owl is grown there is no menu, and B and Y grab things like every other button.
 
 Stamps: each activity gets a stamp the first time (the stars and hide-and-seek of the first time through count). All five earn the crown.
 
