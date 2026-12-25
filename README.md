@@ -21,7 +21,11 @@ appears. In between activities the owl can be petted, and it comes when it is ca
 Calling the owl: with bare hands, hold one hand out open with the palm up, and the owl sits in it. Turning the hand over or lowering it sends the owl back to
 the nest. A hand that reaches, points or pinches never calls it, so everything can be played with one hand. With a controller, hold it up and still for a moment
 without pointing at anything; squeezing any button or lowering it sends the owl back. During the first landing, hide and seek and the night hunt, any hand that is
-held up will do after a few seconds (`PATIENCE`), so nobody gets stuck.
+held up will do after a few seconds (`PATIENCE`), so nobody gets stuck. Headsets sometimes report a hand where there is none, so the owl only goes to a hand
+that has been there for a moment, is roughly in view and makes sense (`doubt` and `callable` in `main.js`).
+
+Leaving the headset view: the owl waits in its nest for ten minutes (`WAITS`), and the start page offers to keep playing. This is only kept while the page is
+open. In Wolvic on a Quest, pinching with the left palm toward the face is the Back gesture, which leaves the headset view. A page can't change that.
 
 Pointers: whenever pointing does something (stars, the night hunt and the Menu book), a short beam comes from the hand, with a dot where it lands. It is faint
 while aimed at nothing in particular and fades close to a surface, where touching works better.
@@ -73,7 +77,7 @@ Smoothness: browsers that offer the controls (such as Meta's) are asked for 90 p
 the headset can't keep up (`PACES` in `main.js`). Wolvic (both its Firefox-based and Chromium versions) offers no such
 controls and runs a Quest 3 at 90, so there the game draws a smaller picture (`EASY_SIZE`). Where edge smoothing would be costly with
 the newer WebXR layers, as in Wolvic's Chromium version, the game uses the older kind of layer (see the top of `main.js`). Add `?fps` to the page's address to see the rate, the share of late pictures and the game's
-own working time above the caption, and any hands that were ignored and why. It also adds a one-minute smoothness test to the start page; the results stay on that page.
+own working time above the caption, any hands that were ignored and why, and what last called the owl. It also adds a one-minute smoothness test to the start page; the results stay on that page.
 
 Captions stay over the nest, or over the window during a night hunt. Players who have turned away get the caption in front of them once they stop turning.
 

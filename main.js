@@ -960,7 +960,8 @@ const sfx = {
 /* ---------- Input: hands, controllers and mouse/touch all become the same thing ---------- */
 // Four slots for the headset's or phone's inputs (some headsets report extra ones for a pinch), then one for the mouse.
 const MOUSE = 4, hands = [0, 1, 2, 3, 4].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === MOUSE, src: null, held: new Set(), last: V(), fling: V(), speeds: [], tip: V(), hot: false, aims: 0, still: 0, petting: false, done: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V(), atToy: 0, atOwl: 0,
-  raw: V(), seen: -9, good: -9, calm: 9, odd: false, aimed: -9, points: false, palmed: false, open: 0, turned: 0, cup: false, lax: false, seat: V() }));
+  raw: V(), seen: -9, good: -9, calm: 9, odd: false, aimed: -9, points: false, palmed: false, open: 0, turned: 0, cup: false, lax: false, seat: V(), wrist: V(), sure: 0, same: 0, unseen: 0, astray: 0, hosted: -9 }));
+// sure: seconds of believable readings in a row. same: seconds without any movement at all. unseen: seconds that a part of a bare hand has been missing. astray: seconds outside the player's view. hosted: when the owl was last on it or on its way to it.
 // `flat` = a mouse or a finger on a phone screen: it aims a ray instead of reaching into the room.
 const press = (H, b) => { if (!H.held.has(b)) { H.held.add(b); H.down = true; } H.pinch = true; };
 const release = (H, b) => { H.held.delete(b); H.pinch = H.held.size > 0; };
@@ -968,10 +969,14 @@ const releaseAll = H => { H.held.clear(); H.pinch = false; };
 // Headsets and browsers sometimes report a hand where there is none: a joint they can't see at some fixed spot, the hand of someone standing by, a controller
 // on a shelf. The owl would fly there, so a reading only counts if it can be this player's own hand. With ?fps the sign says what was ignored.
 const REACH = 1.15, oddities = { list: {}, last: '' }; // REACH: meters from the headset
-function doubt(H, at, dt, tip, thumb, wrist) { // what is wrong with this reading, or null. All in room space
-  const far = at.distanceTo(headW), jump = clock - H.seen < 0.3 && at.distanceTo(H.raw) > 0.3 + 6 * dt; H.raw.copy(at); H.seen = clock; H.calm = jump ? 0 : H.calm + dt;
-  return far > REACH ? 'too far (' + far.toFixed(1) + ' m)' : tip && (tip.distanceTo(thumb) > 0.2 || (wrist && tip.distanceTo(wrist) > 0.28)) ? 'odd fingers' : H.calm < 0.15 ? 'jumped' : null;
+function doubt(H, at, dt, tip, thumb, wrist, knuckle) { // what is wrong with this reading, or null. All in room space
+  const far = at.distanceTo(headW), gone = clock - H.seen > 0.3, moved = at.distanceTo(H.raw), jump = !gone && moved > 0.3 + 6 * dt, palm = wrist && knuckle ? wrist.distanceTo(knuckle) : 0.08;
+  H.raw.copy(at); H.seen = clock; H.calm = jump ? 0 : H.calm + dt; H.same = tip && !gone && moved < 1e-5 ? H.same + dt : 0; if (gone) H.sure = 0; // a hand that was lost may come back as something else
+  const why = far > REACH ? 'too far (' + far.toFixed(1) + ' m)' : tip && (tip.distanceTo(thumb) > 0.2 || (wrist && tip.distanceTo(wrist) > 0.28)) ? 'odd fingers' : palm < 0.04 || palm > 0.14 ? 'squeezed'
+    : H.same > 0.5 ? 'frozen' : H.calm < 0.15 ? 'jumped' : null; // frozen: real hands always tremble a little
+  H.sure = why ? 0 : H.sure + dt; return why;
 }
+const odd = why => { const kind = why.split(' (')[0]; oddities.list[kind] = (oddities.list[kind] ?? 0) + 1; oddities.last = why; };
 const there3 = j => j?.visible && Math.hypot(...j.matrix.elements.slice(0, 3)) > 0.5; // Wolvic shrinks a finger joint it can't see to nothing
 const palmUp = h => h.cup && !h.turned; // held out for the owl, so not pointing at anything
 const isController = h => h.src && !h.src.hand && !h.flat;
@@ -1023,14 +1028,22 @@ el.addEventListener('pointerup', mouseUp); el.addEventListener('pointercancel', 
 // An open hand with the palm up is what calls the owl, so a bare hand that reaches, points or pinches never does. cup: true while the hand is held out like that.
 function readPalm(H, joints, apart, dt) {
   const at = ['wrist', 'index-finger-phalanx-proximal', 'pinky-finger-phalanx-proximal', 'middle-finger-phalanx-proximal', 'middle-finger-tip', 'ring-finger-tip'].map(n => H.src.hand && there3(joints[n]) ? joints[n].getWorldPosition(V()) : null);
-  H.seat.copy(H.pos); H.palmed = at.every(Boolean); if (!H.palmed) { H.cup = false; H.open = 0; return; }
+  H.seat.copy(H.pos); H.palmed = at.every(Boolean); H.unseen = H.palmed || !H.src.hand ? 0 : H.unseen + dt; if (!H.palmed) { if (H.unseen > 0.5) H.cup = H.lax = false; H.open = 0; return; }
   const [wrist, index, pinky, middle, tip, ring] = at, out = index.clone().sub(wrist).cross(pinky.clone().sub(wrist)).normalize(), up = H.src.handedness === 'left' ? -out.y : out.y; // up: 1 with the palm up, -1 with it down
   const long = wrist.distanceTo(middle), open = Math.min(wrist.distanceTo(tip), wrist.distanceTo(ring)) > 1.45 * long && apart > 0.025;
   H.open = up > 0.5 && (open || H.cup) ? H.open + dt : 0; H.turned = up < 0.1 ? H.turned + dt : 0; if (H.open > 0.25 && !H.cup) { H.cup = H.fresh = true; H.lax = false; } if (H.turned > 0.3) H.cup = false;
   const palm = root.worldToLocal(wrist.add(index).add(pinky).add(middle).divideScalar(4)); H.seat.lerp(palm, ss(up, 0.2, 0.6)); // the owl sits in the palm
 }
 const perchOn = h => (h.flat ? h.pos : h.seat).clone().add(V(0, 0.022, 0)); // where the owl's feet go
-const keeps = h => !h.palmed || h.cup || h.lax; // still held out for the owl
+const keeps = h => h.flat || (h.astray < 0.7 && (h.palmed ? h.cup || h.lax : h.unseen < 0.5)); // still held out for the owl. Headsets lose sight of a finger now and then, so that is fine for a moment
+// Headsets can report a hand where there is none, most often while the real one hangs down out of sight. So the owl only goes to a hand that has been there for a moment, in view
+// and not above the player's head, and to a bare hand only if all of it can be seen.
+const offView = h => { const back = gaze.clone().setY(0).normalize().multiplyScalar(-0.12), to = h.seat.clone().sub(headPos).sub(back); return Math.hypot(to.x, to.z) < 0.1 ? 0 : Math.min(gaze.angleTo(to), Math.abs(swing(yawOf(to) - yawOf(gaze)))); }; // how far it is from where the player looks, from the middle of the head, or a hand held close would seem to be far to the side. Low hands count as in view, or players would have to look down
+const callable = h => h.flat || (h.sure > 0.6 && offView(h) < 0.96 && h.seat.y < headPos.y + 0.15 && (!h.src?.hand || h.palmed));
+const lastCall = { text: '' }; // what the owl went to, for ?fps
+function noteCall(h) {
+  if (h.flat) return; lastCall.text = `${h.src?.handedness ?? 'unknown'} ${h.src?.hand ? 'hand, ' + (h.cup ? 'palm up' : 'after waiting') : 'controller'}, ${h.seat.distanceTo(headPos).toFixed(2)} m away, ${Math.round(offView(h) * 180 / Math.PI)}° off, seen for ${h.sure.toFixed(1)} s`;
+}
 const headPos = V(0, 0.3, 0.65), headW = V(), headDir = V(), gaze = V(0, 0, -1); // gaze = where the player looks, in game space
 function readInput(dt) {
   root.updateMatrixWorld();
@@ -1051,10 +1064,10 @@ function readInput(dt) {
     const at = V(), tip = V(); let apart = 1, why;
     if (H.src.hand) {
       if (!h.visible || !there3(a) || !there3(b)) { if (!pinchEvents) release(H, 'trigger'); return; }
-      const thumb = b.getWorldPosition(V()), wrist = there3(h.joints.wrist) ? h.joints.wrist.getWorldPosition(V()) : null; apart = a.getWorldPosition(tip).distanceTo(thumb); at.copy(tip).lerp(thumb, 0.5); why = doubt(H, at, dt, tip, thumb, wrist);
+      const thumb = b.getWorldPosition(V()), [wrist, knuckle] = ['wrist', 'middle-finger-phalanx-proximal'].map(n => there3(h.joints[n]) ? h.joints[n].getWorldPosition(V()) : null); apart = a.getWorldPosition(tip).distanceTo(thumb); at.copy(tip).lerp(thumb, 0.5); why = doubt(H, at, dt, tip, thumb, wrist, knuckle); H.wrist.copy(wrist ?? at);
     } else { if (!g.visible) return; g.getWorldPosition(at); why = doubt(H, at, dt); }
     if (why) { // for a moment the hand stays where it was, so it doesn't drop what it holds
-      if (!H.odd) { const kind = why.split(' (')[0]; oddities.list[kind] = (oddities.list[kind] ?? 0) + 1; oddities.last = why; } H.odd = true; H.active = clock - H.good < 0.15; if (!H.active && H.src.hand && !pinchEvents) release(H, 'trigger'); return;
+      if (!H.odd) odd(why); H.odd = true; H.active = clock - H.good < 0.15; if (!H.active && H.src.hand && !pinchEvents) release(H, 'trigger'); return;
     }
     H.odd = false; H.good = clock; H.active = true; H.pos.copy(root.worldToLocal(at));
     if (H.src.hand && !pinchEvents) { H.touching = apart < 0.017 ? (H.touching ?? 0) + dt : 0; if (H.touching > 0.12) press(H, 'trigger'); else if (apart > 0.03) release(H, 'trigger'); }
@@ -1063,12 +1076,15 @@ function readInput(dt) {
     if (H.src.hand) H.tip.copy(root.worldToLocal(tip)); else H.tip.copy(H.points ? H.origin : H.pos); // what the player would poke with
     readPalm(H, h.joints, apart, dt);
   });
+  if (tracked()) barehanded = bare();
+  const [one, two] = hands.filter(h => h.active && h.src?.hand && !h.flat), twins = !!two && one.wrist.distanceTo(two.wrist) < 0.03; // both hands in one place: at least one of them isn't really there
+  if (twins) { one.sure = two.sure = 0; if (!oddities.twins) odd('two hands in one place'); } oddities.twins = twins;
   const M = hands[MOUSE]; if (xr) M.active = false;
   else if (M.active) {
     rayc.setFromCamera(mouse, camera); M.origin.copy(rayc.ray.origin); root.worldToLocal(M.origin); M.dir.copy(rayc.ray.direction);
     M.pos.copy(M.origin).addScaledVector(M.dir, (0.08 - M.origin.z) / M.dir.z);
   }
-  hands.forEach(h => { if (!h.active) h.cup = h.lax = false; if (h.flat || !h.active) h.seat.copy(h.pos); if (h.flat) h.points = h.active; });
+  hands.forEach(h => { if (!h.active) h.cup = h.lax = false; if (h.flat || !h.active) h.seat.copy(h.pos); if (h.flat) h.points = h.active; h.astray = h.active && !h.flat && offView(h) > 1.4 ? h.astray + dt : 0; });
   hands.forEach(h => { // the fastest movement of the last moment, for tossing things. It outlives a short loss of tracking, which is common when bare hands throw.
     if (h.active && !h.odd && dt > 0) { const v = h.pos.clone().sub(h.last).divideScalar(dt); if (v.length() < 9) h.speeds.push([clock, v, h.pos.clone()]); }
     while (h.speeds.length && clock - h.speeds[0][0] > 0.16) h.speeds.shift();
@@ -1079,7 +1095,7 @@ function readInput(dt) {
     h.hold = h.pinch ? h.hold + dt : 0; // seconds a button or pinch has been held
     if (h.active && h.pos.distanceTo(h.anchor) < 0.002) h.park += dt; else { h.park = 0; h.anchor.copy(h.pos); } // seconds without any hand tremor: a controller lying on a table
   });
-  hands.forEach((h, i) => { dots[i].visible = h.active && !h.flat; dots[i].position.copy(h.pos); });
+  hands.forEach((h, i) => { dots[i].visible = h.active && !h.flat && h.sure > 0.3; dots[i].position.copy(h.pos); });
 }
 const gap = (h, p) => h.flat ? new THREE.Ray(h.origin, h.dir).distanceToPoint(p) : h.pos.distanceTo(p);
 const grabGap = (h, p) => Math.min(gap(h, p), ...(h.down && !h.flat ? h.speeds.filter(s => clock - s[0] < 0.06).map(s => s[2].distanceTo(p)) : [])); // a fresh pinch also counts from where the hand was just before it closed
@@ -1088,6 +1104,7 @@ const live = () => hands.filter(h => h.active);
 /* ---------- Game flow ---------- */
 let state = 'ready', T = 0, clock = 0, warm = 0, perch = 0, fed = 0, caught = 0, both = 0, buddy = null, sat = 0, satY = 0, armed = false, idle = 0, wow = 0, tried = null, favorite = null, found = false, cooed = 0, name = '';
 let grown = false, activity = null, next = null, since = 0, cheer = null; // grown: the first time through is done, so there is a menu; since: seconds this activity has been out; cheer: what the sign says after a game
+let paused = null, arriving = 0, barehanded = false; // paused: set while the player is out of the headset view and can come back; arriving: seconds left of putting the nest in front of a player who came back; barehanded: played without controllers
 const go = s => { state = s; T = 0; };
 const seek = { round: 0, order: [0, 1, 2], phase: 'grow', t: 0, look: 0, held: 0, hoot: 0, trail: null };
 const seekTo = phase => { seek.phase = phase; seek.t = seek.look = seek.held = seek.hoot = 0; seek.trail = null; };
@@ -1097,7 +1114,7 @@ function startHide() { // three rounds the first time, more rounds and trees whe
   if (grown) for (seek.order = [Math.floor(Math.random() * 5)]; seek.order.length < HIDES_AGAIN;) { const t = Math.floor(Math.random() * 5); if (t !== seek.order.at(-1)) seek.order.push(t); } // never the same tree twice in a row
 }
 function reset(fresh = false) { // back to the egg: the same one, or a new one
-  if (fresh) { newOwl(); greet(); }
+  paused = null; arriving = 0; if (fresh) { newOwl(); greet(); }
   grown = false; activity = next = cheer = null; since = 0; stamps.clear(); menu.inked.clear(); Object.assign(menu, { open: false, u: 0, size: 0, asked: false, later: 0, over: null, rise: 0 }); book.visible = false; sizes.dress = sizes.fetch = 0;
   Object.assign(hunt, { phase: null, eye: null, hand: null, ride: null, size: 0, dark: 0, done: 0 }); animateNight(0); hang(NEST_SIGN, 0, 1); panel.scale.setScalar(1);
   endSeek(); trees.forEach(t => { t.size = 0; }); seek.round = 0; seekTo('grow'); panel.position.copy(panelHome); panelAt.copy(panelHome);
@@ -1107,6 +1124,21 @@ function reset(fresh = false) { // back to the egg: the same one, or a new one
   hoppers.forEach(b => { b.eaten = false; b.by = null; b.g.position.copy(b.home); });
   stars.forEach(s => root.remove(s.m)); stars = [];
   name = nameOf(who); dressOwl(OWL_COLORS[who.color % OWL_COLORS.length]);
+}
+// Leaving the headset view happens by accident too: in Wolvic, a pinch with the left palm toward the face is its Back gesture. So the owl waits in its nest for a while, with
+// everything it has earned, and the start page offers to keep playing. A game that was going on is over. The first time through, the part they were in starts again.
+const WAITS = 10; // minutes
+function pause() {
+  hands.forEach(h => { releaseAll(h); h.down = h.petting = h.done = false; }); hoppers.forEach(b => { b.by = null; }); hats.forEach(x => { x.by = null; }); if (toy.mode !== 'home') toyMode('home'); toy.by = null; toy.due = toy.coming = false;
+  if (hunt.phase) { hunt.hand = null; endHunt(); } else if (grown) stopGame(); else if (state === 'hide') endSeek();
+  stars.forEach(s => root.remove(s.m)); stars = []; Object.assign(menu, { open: false, over: null, asked: false, later: 0 }); buddy = next = cheer = null; sat = wow = idle = perch = both = 0;
+  Object.assign(O, { petTo: 0, hop: 0, dance: 0 }); O.pos.set(0, 0, 0); O.vel.set(0, 0, 0); O.target.set(0, 0, 0); hang(NEST_SIGN, 0, 1); paused = { at: performance.now(), barehanded };
+}
+function resume() { paused = null; arriving = 0.6; }
+function arrive(dt) {
+  clock += dt; ring.visible = panel.visible = false; if (V().copy(headDir).setY(0).lengthSq() < 0.05) return; // looking straight up or down: wait
+  placeRoot(arriving > 0.5 ? 1 : 1 - Math.exp(-6 * dt)); arriving = Math.max(0, arriving - dt); if (arriving) return;
+  hands.forEach(h => { h.fresh = true; h.wait = 0; }); panel.position.copy(panelHome); panelAt.copy(panelHome); idle = since = 0; if (state === 'hide') startHide(); else if (!grown) go(state);
 }
 function placeRoot(ease = 1, yaw = null) { // put the nest within easy reach of this player, sitting or standing. Returns how far off it was.
   if (!renderer.xr.isPresenting) { root.position.set(0, 1, 0); root.rotation.y = 0; setStump(1); return 0; }
@@ -1250,13 +1282,13 @@ function update(dt) {
       else if (pal === 'fetch') caption('Fetch!', 'Go get it, ' + first + '!', 5);
       else if (pal === 'offer') { guide(toy.g.position, 0.8); caption('Take the mouse', squeeze + ' and hold to take it, then toss it.', 5); }
       else if (pal === 'back') caption('Good fetch!', touch ? 'Press and hold in open space, or take the mouse from the owl.' : (bare() ? 'Hold out your hand, palm up. ' : 'Hold out your hand. ') + first + ' will bring it to you.', 5);
-      else if (pal === 'gift') caption('Good fetch, ' + first + '!', touch ? 'Let go to send the owl back to the nest.' : squeeze + ' and hold to take the mouse, ' + (bare() ? 'or turn your hand over.' : 'then toss it again.'), 5);
+      else if (pal === 'gift') caption('Good fetch, ' + first + '!', touch ? 'Let go to send the owl back to the nest.' : !bare() ? squeeze + ' and hold to take the mouse, then toss it again.' : hs.length > 1 ? 'Take the mouse with your other hand, or turn your hand over.' : 'Turn your hand over to send ' + first + ' home with it.', 5); // no pinching with the palm up: in Wolvic, a pinch with the left palm toward the face leaves the headset view
       else if (pal === 'keep') caption('Again?', touch ? 'Drag the mouse to toss it again.' : 'Take the mouse from ' + first + ' to toss it again.', 5);
       else if (cheer) caption(cheer.title, cheer.text, 5);
       else if (pal === 'pet') caption(first + ' likes that!', 'Gently does it.', 5);
       else if (pal === 'perch') caption(first + ' likes you!', touch ? 'Let go to send it back to the nest.'
-        : hs.length < 2 ? (!buddy.palmed ? squeeze : buddy.lax ? 'Lower your hand' : 'Turn your hand over') + ' to send it home. Then reach out and pet it.'
-        : sat < 6 ? 'Try petting it with your other hand.' : (!buddy.palmed ? squeeze + ' or lower' : buddy.lax ? 'Lower' : 'Turn over or lower') + ' your hand to send it home.', 5);
+        : hs.length < 2 ? (!buddy.src?.hand ? squeeze : buddy.lax ? 'Lower your hand' : 'Turn your hand over') + ' to send it home. Then reach out and pet it.'
+        : sat < 6 ? 'Try petting it with your other hand.' : (!buddy.src?.hand ? squeeze + ' or lower' : buddy.lax ? 'Lower' : 'Turn over or lower') + ' your hand to send it home.', 5);
       else if (T < 13 && !activity) caption('Meet ' + name + '!', touch ? 'You raised an owl!' : 'You reached, held, pointed and looked around: you know VR now!', 5);
       else if (bored || !activity) { caption(bored ? 'Something else?' : 'What next?', how.open, 5); guide(SHELF.middle, 1.35); }
       else if (activity === 'dress') caption('Dress up', found ? 'Try on anything you like. The ' + favorite.title + ' is the favorite.' : 'Put a hat on ' + first + '. Can you find the favorite?', 5);
@@ -1407,14 +1439,14 @@ function freePlay(dt, hs) {
   // away from the nest (or it is probably reaching to pet), without pointing at anything.
   const offered = h => h.active && !h.petting && h.pos.distanceTo(headPos) > (h === buddy ? 0.14 : 0.22) && gap(h, SHELF.middle) > 0.1 && (h.flat ? h.pinch : h.seat.y > headPos.y - (h.cup ? 0.62 : 0.58)) && keeps(h);
   const reading = h => h.hot && h.aims < 1.5; // pointing at the book: the owl waits a moment
-  const calls = h => offered(h) && !carrying(h) && !h.done && (h.flat || (!nearThing(h) && h.fresh && h.seat.y > headPos.y - (h.cup ? 0.57 : 0.52) && (h.palmed ? h.cup && h.wait < 2 : !reading(h) && h.wait === 0 && h.still > 0.8 && h.park < 3 && near(h) > 0.22 && !aimsAtThing(h))));
+  const calls = h => offered(h) && callable(h) && !carrying(h) && !h.done && (h.flat || (!nearThing(h) && h.fresh && h.seat.y > headPos.y - (h.cup ? 0.57 : 0.52) && (h.src?.hand ? h.cup && h.wait < 2 : !reading(h) && h.wait === 0 && h.still > 0.8 && h.park < 3 && near(h) > 0.22 && !aimsAtThing(h))));
   // Going home: lower the hand, or squeeze anything. A seated lap can be as high as a held-out hand, so lowering is measured from where the owl landed.
   const aboard = b => O.pos.distanceTo(b.seat) < (O.flying ? 0.1 : 0.25); // it may sit a little off a hand held close to the player's face
   if (buddy) {
     const b = buddy;
     if (aboard(b)) { if (!sat) satY = b.pos.y; sat += dt; }
     if (sat && !b.pinch) armed = true; // a button held since before the landing doesn't count
-    const squeezed = armed && sat > (toy.mode === 'beak' ? 0.15 : 0.8) && b.hold > (isController(b) ? 0 : 0.4) && (toy.mode === 'beak' || !b.palmed); // bare hands often pinch for a moment by accident, so those turn over instead
+    const squeezed = armed && sat > (toy.mode === 'beak' ? 0.15 : 0.8) && b.hold > (isController(b) ? 0 : 0.4) && (toy.mode === 'beak' || !b.src?.hand); // bare hands often pinch for a moment by accident, so those turn over instead
     const lowered = sat && b.pos.y < Math.min(satY - 0.15, headPos.y - 0.35);
     if (!b.flat && squeezed && toy.mode === 'beak') { takeToy(b); b.wait = 3; b.fresh = false; } // the same squeeze takes the toy, ready for another toss
     else if (!b.flat && (squeezed || lowered || b.park > 8)) { buddy = null; b.wait = 3; b.fresh = false; }
@@ -1427,8 +1459,8 @@ function freePlay(dt, hs) {
     h.low = h.wait > 2 ? Math.min(h.low ?? 9, h.pos.y) : 9; // so raising it again right away counts as somewhere new
     if (h.wait > 2) h.spot.copy(h.pos).setY(h.low); else if (!h.fresh && h.active && h.pos.distanceTo(h.spot) > 0.15) h.fresh = true;
   }
-  const waits = h => toy.mode === 'beak' && toy.due && offered(h) && !carrying(h) && (h.flat || (h.seat.y > headPos.y - (h.cup ? 0.57 : 0.52) && (h.palmed ? h.cup : !reading(h) && h.still > 0.25))); // waiting for the owl to bring the toy
-  if (!buddy && !petter && !away) { buddy = hs.find(waits) ?? hs.find(calls) ?? null; sat = 0; armed = false; }
+  const waits = h => toy.mode === 'beak' && toy.due && offered(h) && callable(h) && !carrying(h) && (h.flat || (h.seat.y > headPos.y - (h.cup ? 0.57 : 0.52) && (h.src?.hand ? h.cup : !reading(h) && h.still > 0.25))); // waiting for the owl to bring the toy
+  if (!buddy && !petter && !away) { buddy = hs.find(waits) ?? hs.find(calls) ?? null; sat = 0; armed = false; if (buddy) noteCall(buddy); }
   if (buddy) O.target.copy(perchOn(buddy)); else if (!petter || hadBuddy) O.target.set(0, 0, 0);
   if (toy.mode === 'down') O.target.copy(toy.stand); if (toy.mode === 'down' || O.pos.length() > 0.7) route();
   const landed = buddy && aboard(buddy);
@@ -1558,8 +1590,9 @@ function animateNight(dt) { // the window, the light in the room, and everything
 // Bare hands have to be open with the palm up. After `patience` seconds without one, any hand that is held up will do, so nobody gets stuck.
 const PATIENCE = 8;
 function nearestHand(hs, raised = false, patience = PATIENCE, waited = 0) {
-  const near = hs.filter(h => h.pos.distanceTo(headPos) > 0.22 && (!h.flat || h.pinch) && (!raised || h.flat || h.seat.y > headPos.y - (h.cup ? 0.62 : 0.58))).sort((a, b) => a.pos.distanceTo(O.pos) - b.pos.distanceTo(O.pos));
-  const best = near.find(keeps) ?? (waited > patience ? near.find(h => h.still > 0.3 && h.pos.y > headPos.y - 0.58) : null); if (best?.palmed && !best.cup) best.lax = true; return best ?? null;
+  const has = h => clock - h.hosted < 0.3, near = hs.filter(h => (has(h) ? keeps(h) : callable(h)) && h.pos.distanceTo(headPos) > 0.22 && (!h.flat || h.pinch) && (!raised || h.flat || h.seat.y > headPos.y - (h.cup ? 0.62 : 0.58))).sort((a, b) => a.pos.distanceTo(O.pos) - b.pos.distanceTo(O.pos));
+  const best = near.find(keeps) ?? (waited > patience ? near.find(h => h.still > 0.3 && h.pos.y > headPos.y - 0.58) : null); if (!best) return null;
+  if (best.palmed && !best.cup) best.lax = true; if (!has(best)) noteCall(best); best.hosted = clock; return best;
 }
 
 // The way to the player, and how far the owl is turned away from that (in radians)
@@ -1656,11 +1689,12 @@ function watchPace(gone, busy) { // seconds since the last picture, and how long
 }
 const readout = /[?&]fps\b/.test(location.search) ? document.createElement('canvas') : null; let report, readoutSign;
 if (readout) {
-  readout.width = 1024; readout.height = 128; const x = readout.getContext('2d'), t = new THREE.CanvasTexture(readout); t.colorSpace = THREE.SRGBColorSpace;
-  readoutSign = mesh(new THREE.PlaneGeometry(0.4, 0.05), new THREE.MeshBasicMaterial({ map: t }), root, [0, 0.5, -0.12]);
-  report = (speed, busy) => { x.fillStyle = '#181c32'; x.fillRect(0, 0, 1024, 128); x.fillStyle = '#ffffff'; x.font = '500 50px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  readout.width = 1024; readout.height = 184; const x = readout.getContext('2d'), t = new THREE.CanvasTexture(readout); t.colorSpace = THREE.SRGBColorSpace;
+  readoutSign = mesh(new THREE.PlaneGeometry(0.4, 0.4 * 184 / 1024), new THREE.MeshBasicMaterial({ map: t }), root, [0, 0.511, -0.12]);
+  report = (speed, busy) => { x.fillStyle = '#181c32'; x.fillRect(0, 0, 1024, 184); x.fillStyle = '#ffffff'; x.font = '500 50px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
     x.fillText(`${speed.toFixed(0)} of ${pace.rate.toFixed(0)} per second · ${(pace.share * 100).toFixed(0)}% late · ${(busy * 1000).toFixed(1)} ms · ${easy ? 'size ' + EASY_SIZE * 100 + '%' : 'setting ' + (pace.at + 1)}`, 512, 40, 990);
-    const odd = Object.entries(oddities.list); x.font = '500 40px system-ui, sans-serif'; x.fillStyle = odd.length ? '#ffd37a' : '#9aa3c7'; x.fillText(odd.length ? 'Hands ignored: ' + odd.map(([k, n]) => `${k} ${n}×`).join(', ') + '. Last: ' + oddities.last : 'No strange hand readings so far', 512, 94, 990); t.needsUpdate = true; };
+    const odd = Object.entries(oddities.list); x.font = '500 40px system-ui, sans-serif'; x.fillStyle = odd.length ? '#ffd37a' : '#9aa3c7'; x.fillText(odd.length ? 'Hands ignored: ' + odd.map(([k, n]) => `${k} ${n}×`).join(', ') + '. Last: ' + oddities.last : 'No strange hand readings so far', 512, 94, 990);
+    x.fillStyle = '#9aa3c7'; x.fillText(lastCall.text ? 'Owl called by ' + lastCall.text : 'Nobody has called the owl yet', 512, 146, 990); t.needsUpdate = true; };
 }
 
 /* ---------- Smoothness test (only with ?fps) ---------- */
@@ -1701,26 +1735,30 @@ function endTrial() { // the results wait on the page for when the headset view 
     ...done.map((d, i) => { const r = rating(d.gaps, rate); return `${i + 1}. ${d.title}: ${r.speed.toFixed(0)} per second, ${(r.late * 100).toFixed(0)}% late, ${(d.busy * 1000).toFixed(1)} ms`; })].join('\n') : 'The smoothness test stopped before the first result.';
 }
 let last = 0;
-const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateMenu(dt); animateLeave(); animateToy(dt); animateNight(dt); animateEyelids(dt); animatePointers(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
+const rest = dt => { clock += dt; ring.visible = panel.visible = false; if (performance.now() - paused.at > WAITS * 60000) reset(true); }; // nobody came back: a new egg for the next player
+const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); if (paused) rest(dt); else if (arriving) arrive(dt); else update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateMenu(dt); animateLeave(); animateToy(dt); animateNight(dt); animateEyelids(dt); animatePointers(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
 renderer.setAnimationLoop((t, frame) => {
   const began = performance.now(), gone = (t - last) / 1000, dt = Math.min(0.05, gone || 0.016); last = t;
-  step(dt); movePanel(dt); if (atStart !== (state === 'ready')) greet();
+  step(dt); movePanel(dt); if (atStart !== (state === 'ready' || !!paused)) greet();
   if (trial) drawTrial(frame); else renderer.render(scene, camera);
   const busy = (performance.now() - began) / 1000; if (trial) watchTrial(gone, busy); else if (renderer.xr.isPresenting) watchPace(gone, busy);
 });
 const ui = document.getElementById('ui'), enter = document.getElementById('enter'), testing = document.getElementById('test'), note = document.getElementById('note'), owls = document.getElementById('owls'), swap = document.getElementById('swap');
-let atStart = true;
-function greet() { // on the start screen: says who is in the egg if the player can know, and gives the addresses of the owls raised so far
-  atStart = state === 'ready'; const known = returning || met.has(who.code), rest = [...met].filter(([code]) => code !== who.code), link = ([code, name]) => { const a = document.createElement('a'); a.href = '?owl=' + code; a.textContent = name; return a; }; owls.replaceChildren(); owls.hidden = !atStart || (!known && !rest.length); swap.hidden = !atStart || !known;
-  if (known) owls.append(returning && !met.has(who.code) ? 'Welcome back! ' + nameOf(who) + ' is waiting in this egg.' : 'Bookmark this page to visit ' + nameOf(who) + ' again.');
+let atStart = true, mode = null; // mode: the kind of headset view this browser offers, if any
+function greet() { // on the start screen: says who is in the egg if the player can know, and gives the addresses of the owls raised so far. Offers to keep playing after leaving the headset view
+  if (mode) {
+    enter.textContent = paused ? 'Keep playing' + (returning || met.has(who.code) ? ' with ' + name.split(' ')[0] : '') : mode === 'immersive-ar' ? 'Start in your room' : 'Start in headset';
+    note.textContent = paused?.barehanded ? 'Closed by accident? In some browsers, pinching with your left palm toward your face goes back. Turn that palm away when you pinch.' : 'Clear some space around you, then start.';
+  }
+  atStart = state === 'ready' || !!paused; const known = returning || met.has(who.code), rest = [...met].filter(([code]) => code !== who.code), link = ([code, name]) => { const a = document.createElement('a'); a.href = '?owl=' + code; a.textContent = name; return a; }; owls.replaceChildren(); owls.hidden = !atStart || (!known && !rest.length); swap.hidden = !atStart || !(known || paused);
+  if (known) owls.append(returning && !met.has(who.code) && !paused ? 'Welcome back! ' + nameOf(who) + ' is waiting in this egg.' : 'Bookmark this page to visit ' + nameOf(who) + ' again.');
   if (rest.length) { if (known) owls.append(document.createElement('br')); owls.append(known ? 'You also raised ' : 'You raised '); rest.forEach((r, i) => owls.append(i ? ', ' : '', link(r))); owls.append('.'); }
 }
 swap.onclick = () => reset(true);
 greet();
-let mode = null;
 async function check() {
   try { if (await navigator.xr?.isSessionSupported('immersive-ar')) mode = 'immersive-ar'; else if (await navigator.xr?.isSessionSupported('immersive-vr')) mode = 'immersive-vr'; } catch { /* no headset */ }
-  if (mode) { enter.hidden = false; testing.hidden = !readout; enter.textContent = mode === 'immersive-ar' ? 'Start in your room' : 'Start in headset'; note.textContent = 'Clear some space around you, then start.'; }
+  if (mode) { enter.hidden = false; testing.hidden = !readout; greet(); }
   else if (document.featurePolicy?.allowsFeature?.('xr-spatial-tracking') === false) note.textContent = 'Preview mode. This website blocks headset mode, so the full game needs a different host.';
   else if (/Android/.test(navigator.userAgent) && /Firefox|SamsungBrowser|OPR\/|EdgA|DuckDuckGo/.test(navigator.userAgent)) note.textContent = 'Preview mode. To play in your room, open this page in Chrome.';
   else note.textContent = 'Preview mode. To play in your room, open this page in the web browser on your headset.';
@@ -1733,11 +1771,11 @@ const enterGame = async test => {
     handheld = s.interactionMode === 'screen-space'; easy = !handheld && !s.frameRate && !s.supportedFrameRates?.length;
     renderer.xr.setFramebufferScaleFactor(easy && !test ? EASY_SIZE : 1);
     if (mode === 'immersive-ar') scene.background = null;
-    s.addEventListener('end', () => { if (trial) endTrial(); scene.background = BG; ui.hidden = false; enter.disabled = testing.disabled = false; handheld = pointing = pinchEvents = pace.on = false; hands.forEach(releaseAll); reset(); greet(); setTimeout(() => { placeRoot(); fit(); }, 50); });
-    await renderer.xr.setSession(s); ui.hidden = true; reset(); if (test) startTrial(); else setPace(0);
+    s.addEventListener('end', () => { const kept = !trial && !['ready', 'warm', 'hatch'].includes(state); if (trial) endTrial(); scene.background = BG; ui.hidden = false; enter.disabled = testing.disabled = false; handheld = pointing = pinchEvents = pace.on = false; hands.forEach(releaseAll); if (kept) pause(); else reset(); greet(); setTimeout(() => { placeRoot(); fit(); }, 50); });
+    await renderer.xr.setSession(s); ui.hidden = true; if (paused && !test) resume(); else reset(); if (test) startTrial(); else setPace(0);
   } catch (e) { enter.disabled = testing.disabled = false; note.textContent = e.name === 'NotAllowedError' || e.name === 'SecurityError'
     ? 'The game needs permission to use your room and your hands. Press start again and choose Allow. If nothing asks you, allow it in the browser\'s settings for this site.'
     : 'Could not start: ' + e.message; }
 };
 enter.onclick = () => enterGame(false); testing.onclick = () => enterGame(true);
-window.__owl = { sfx, who, met, encode, decode, newOwl, earn, reset, FAVORITES, sizes, boughs, menu, book, cover, tiles, sure, keep, shut, stamps, stamp, SHELF, beams, blink, eyelids, oddities, openMenu, closeMenu, begin, play, stopGame, there, GAMES, get grown() { return grown; }, get activity() { return activity; }, get news() { return news; }, get returning() { return returning; }, step, go, egg, hunt, night, view, startHunt, PREY, SPOTS, leave, mark, flies, dusk, air, sun, PERCH_AT, get swapped() { return swaps.length; }, get panelScale() { return panel.scale.x; }, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, toy, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, owl, dressOwl, OWL_COLORS, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, mouthAt, camera, V };
+window.__owl = { sfx, who, met, encode, decode, newOwl, earn, reset, FAVORITES, sizes, boughs, menu, book, cover, tiles, sure, keep, shut, stamps, stamp, SHELF, beams, blink, eyelids, oddities, lastCall, resume, get paused() { return paused; }, openMenu, closeMenu, begin, play, stopGame, there, GAMES, get grown() { return grown; }, get activity() { return activity; }, get news() { return news; }, get returning() { return returning; }, step, go, egg, hunt, night, view, startHunt, PREY, SPOTS, leave, mark, flies, dusk, air, sun, PERCH_AT, get swapped() { return swaps.length; }, get panelScale() { return panel.scale.x; }, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, toy, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, owl, dressOwl, OWL_COLORS, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, mouthAt, camera, V };

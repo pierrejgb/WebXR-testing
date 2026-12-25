@@ -18,7 +18,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#27304f;font-family:sy
 #swap{pointer-events:auto;font:600 15px system-ui,sans-serif;margin:10px 0 0;padding:9px 18px;border:2px solid #dfe5fa;border-radius:24px;background:#27304f;color:#fff;cursor:pointer}
 #enter:focus-visible,#test:focus-visible,#swap:focus-visible,#owls a:focus-visible{outline:4px solid #fff}
 #owls{display:table;margin:0 auto 14px;padding:10px 20px;border-radius:16px;background:rgba(24,28,50,.9);font-size:17px;line-height:1.5}#owls a{pointer-events:auto;color:#ffd37a}
-#note{margin:12px 0 0;font-size:15px;color:#dfe5fa}
+#note{width:fit-content;max-width:34em;box-sizing:border-box;margin:12px auto;padding:8px 18px;border-radius:14px;background:rgba(24,28,50,.9);font-size:15px;line-height:1.45;color:#dfe5fa;text-wrap:balance}#note:empty{display:none}
 #live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 </style></head><body>
 <div id="stage"></div><div id="live" aria-live="polite"></div>
