@@ -15,19 +15,24 @@ rebuilt `index.html`. The page needs HTTPS to start in a headset.
 Design rules: no accounts, nothing saved on the headset (an owl's link holds everything needed to bring it back), playable one-handed and seated, hands and
 controllers both supported, one new action taught per step, no artificial movement.
 
-Order of play: warm the egg, feed the owl, let it perch on your hand, hang stars, hide-and-seek, victory flight. Then the owl is grown and a Menu sign
+Order of play: warm the egg, feed the owl, ring the bell to call it to your hand, hang stars, hide-and-seek, victory flight. Then the owl is grown and a Menu sign
 appears. In between activities the owl can be petted, and it comes when it is called.
 
-Calling the owl: with bare hands, hold one hand out open with the palm up, and the owl sits in it. Turning the hand over or lowering it sends the owl back to
-the nest. A hand that reaches, points or pinches never calls it, so everything can be played with one hand. With a controller, hold it up and still for a moment
-without pointing at anything; squeezing any button or lowering it sends the owl back. During the first landing, hide and seek and the night hunt, any hand that is
-held up will do after a few seconds (`PATIENCE`), so nobody gets stuck. Headsets sometimes report a hand where there is none, so the owl only goes to a hand
+Played before?: while the egg waits, a green sign beside it lets returning players skip ahead. The egg hatches, the owl grows up at once and the menu opens. It
+gives no stamps. A beam has to rest on the sign for a moment before a squeeze or pinch counts, so nobody skips by accident.
+
+Calling the owl: a small bell hangs beside the stump. Touch it, or point at it and squeeze or pinch. The owl then looks out for a hand for ten seconds
+(`CALL_SECONDS`). Without the bell it never lands on a hand in between games. With bare hands, hold one hand out open with the palm up, and the owl sits in it.
+Turning the hand over or lowering it sends the owl back to the nest. With a controller, hold it up and still for a moment; squeezing any button or lowering it
+sends the owl back. Ringing the bell again also sends it home. The first landing teaches the bell. The bell is only there when it works. When a game brings
+the owl to the player (hide and seek, the night hunt, fetch, the end of Copycat), it comes without the bell. Any hand that is held up will do after a few
+seconds (`PATIENCE`), so nobody gets stuck. Headsets sometimes report a hand where there is none, so the owl only goes to a hand
 that has been there for a moment, is roughly in view and makes sense (`doubt` and `callable` in `main.js`).
 
 Leaving the headset view: the owl waits in its nest for ten minutes (`WAITS`), and the start page offers to keep playing. This is only kept while the page is
 open. In Wolvic on a Quest, pinching with the left palm toward the face is the Back gesture, which leaves the headset view. A page can't change that.
 
-Pointers: whenever pointing does something (stars, the night hunt and the menu), a short beam comes from the hand, with a dot where it lands. It is faint
+Pointers: whenever pointing does something (stars, the night hunt, the bell and the menu), a short beam comes from the hand, with a dot where it lands. It is faint
 while aimed at nothing in particular and fades close to a surface, where touching works better.
 
 Hands that can't be the player's are ignored: farther than an arm's reach from the headset (`REACH`), with impossible finger positions, or jumping around.
@@ -43,18 +48,21 @@ the nest. The menu also opens by itself after the victory flight if nobody touch
 - Hide and seek: the same game with `HIDES_AGAIN` rounds, five trees and a new order every time. From the second round on, the player's eyes close for about two
   seconds while the owl hides (the room stays faintly visible), and then it can only be heard for a few seconds before it peeks out (`HIDDEN_SECONDS`).
 - Stars: the same game with `STARS_AGAIN` stars.
+- Copycat: first the owl copies the player, then the player repeats what the owl does, with one more move in each of five rounds (`COPIES`). The moves are tilting
+  the head left or right, looking up and raising a hand, each with its own note. After a mistake the owl shows the moves again, and after a second one they do
+  them together. It doesn't matter whether players mirror the owl or not: their first tilt decides which way is left. Without hands to raise there are three moves.
 - New egg: asks first. Keep playing hangs where New egg was, so pressing twice by accident doesn't restart. No answer also means keep playing.
 
 Opening the menu during a game doesn't stop it; the sign of that game then says Stop playing. Until the owl is grown there is no menu, and B and Y grab things like every other button.
 
-Stamps: each activity gets a stamp the first time (the stars and hide-and-seek of the first time through count). All five earn the crown.
+Stamps: each activity gets a stamp the first time (the stars and hide-and-seek of the first time through count). All six earn the crown.
 
 Dressing up: a party hat, a top hat, a flower crown, a wizard hat, a chef's hat and a scarf. Pick one up and bring it to the owl. It wears one hat at a time,
 plus the scarf. Lift one off to take it away. The owl keeps its clothes on during other activities, and everything goes back when the game restarts. One of the
 five hats is each owl's secret favorite: the owl twirls when it gets that one.
 
 Earned hats: three more appear on their own twigs. The owl gets a graduation cap once it has brought the toy mouse twice (`FETCHES`), a detective hat after
-a night hunt with at least one catch, and a crown for all five stamps. They are never the favorite. They go away with a new egg, like the stamps, and an
+a night hunt with at least one catch, and a crown for all six stamps. They are never the favorite. They go away with a new egg, like the stamps, and an
 owl's link doesn't remember them.
 
 Fetch: a squeaky toy mouse sits on the shelf. Grab it, swing and let go. The player chooses the direction
