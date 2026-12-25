@@ -3,7 +3,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 
 /* ---------- Settings that are safe to tweak ---------- */
 const HOPPERS = 3, STARS = 5, WARM_SECONDS = 5, PERCH_SECONDS = 4;
-const HIDES = 3, FOUND_PERCH_SECONDS = 2.5, HINT_SECONDS = 6; // hide-and-seek: rounds, time on the hand after each find, wait before sparkles show the way
+const HIDES = 3, FOUND_PERCH_SECONDS = 1.5, HIDDEN_SECONDS = 6, HINT_SECONDS = 6; // hide-and-seek: rounds, time on the hand after each find, how long it only hoots before it peeks out, wait before sparkles show the way
 const STARS_AGAIN = 8, HIDES_AGAIN = 5; // the same two games when they are chosen from the Menu book
 const FETCHES = 2; // how many times the owl brings the toy mouse before it earns its graduation cap
 const REACH_NEAR = 0.44, REACH_FAR = 0.55; // meters from the player to the nest: short or seated players, tall standing players
@@ -140,7 +140,7 @@ function fuse(group) { // joins a group's own meshes into as few as possible, so
   }
 }
 const owl = new THREE.Group(), body = new THREE.Group(), head = new THREE.Group(); head.closeUp = true; root.add(owl); owl.add(body); body.add(head);
-const apricot = mat(0xf0a052, { roughness: 0.6 }), black = mat(0x17151f, { roughness: 0.15 }), lidMat = recolored(0xffffff);
+const apricot = mat(0xf0a052, { roughness: 0.6 }), black = mat(0x17151f, { roughness: 0.15 }), pupilMat = mat(0x17151f) /* matte, so no reflection sits next to the gleam */, lidMat = recolored(0xffffff);
 const amber = mat(0xffc13b, { roughness: 0.3, emissive: 0xff9d00, emissiveIntensity: 0.25 }), white = new THREE.MeshBasicMaterial({ color: 0xffffff });
 const plumage = mat(0xffffff, { vertexColors: true });
 // Paint is mixed from six numbers: a fixed red, green and blue, plus how much of the owl's dark, main and light color to add.
@@ -196,8 +196,11 @@ const lids = [], smiles = [], tufts = [], EYE = 0.0152;
 [-1, 1].forEach(s => {
   const at = (x, y, z) => V(x * EYE, y * EYE, z * EYE).applyEuler(turn).add(V(s * 0.0205, 0.0205, 0.0388)).toArray(), turn = new THREE.Euler(-0.03, s * 0.22, 0), r = [-0.03, s * 0.22, 0];
   const part = (m, p, sx, sz) => mesh(ball, m, head, at(...p), [EYE * sx, EYE * sx, EYE * sz], r);
-  part(apricot, [0, 0, -0.05], 1.07, 0.44); part(amber, [0, 0, 0], 1, 0.5); part(black, [-s * 0.05, 0, 0.2], 0.74, 0.38);
-  mesh(ball, white, head, V(0.26 * EYE, 0.32 * EYE, 0.5 * EYE).applyEuler(new THREE.Euler(-0.03, 0, 0)).add(V(s * 0.0205, 0.0205, 0.0388)).toArray(), [EYE * 0.2, EYE * 0.2, EYE * 0.07]); // one gleam, on the same side in both eyes
+  part(apricot, [0, 0, -0.05], 1.07, 0.44); part(amber, [0, 0, 0], 1, 0.5); part(pupilMat, [-s * 0.05, 0, 0.2], 0.74, 0.38);
+  { // one gleam, on the same side in both eyes. It lies flat on the pupil, so both look equally round
+    const x = 0.27 - s * 0.065, y = 0.3, z = 0.38 * Math.sqrt(1 - (x * x + y * y) / 0.74 ** 2), out = V(x / 0.74 ** 2, y / 0.74 ** 2, z / 0.38 ** 2).normalize();
+    const flat = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromEuler(turn).multiply(new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), out))); mesh(ball, white, head, at(x - s * 0.05, y, 0.2 + z), [EYE * 0.19, EYE * 0.19, EYE * 0.035], [flat.x, flat.y, flat.z]);
+  }
   const face = new THREE.Group(); head.add(face);
   const lid = mesh(ball, lidMat, face, at(0, 0, 0.03), [EYE * 1.08, EYE * 1.08, EYE * 0.72], r); lid.visible = false; lids.push(lid);
   const smile = mesh(new THREE.TorusGeometry(EYE * 0.62, EYE * 0.085, 8, 20, Math.PI), black, face, at(0, -0.25, 0.7), [1, 1, 1], r); smile.visible = false; smiles.push(smile);
@@ -575,7 +578,23 @@ function animateTrees(dt) {
     t.shake = Math.max(0, t.shake - dt * 1.6); t.crown.rotation.z = Math.sin(clock * 1.1 + i * 2) * 0.012 + Math.sin(clock * 26) * 0.06 * t.shake;
   });
 }
-const rustle = t => { if (t.shake < 0.2) { t.shake = 1; sfx.rustle(t.at); } };
+// Eyelids: for later rounds the player's eyes "close" softly while the owl hides. They hang in front of both eyes and turn with the head. The room stays faintly
+// visible, for balance. Not on phones, and not for someone who is walking.
+const eyelids = new THREE.Mesh(new THREE.SphereGeometry(0.4, 24, 16), new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.BackSide, uniforms: { shut: { value: 0 } },
+  vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform float shut; varying vec3 d; void main() {
+    vec3 n = normalize(d); float up = degrees(asin(n.y)), side = 1.0 - n.x * n.x * 0.5, gap = mix(75.0, -9.0, shut) * side, low = mix(75.0, -3.0, shut) * side;
+    float lid = max(smoothstep(-6.0, 6.0, up + 6.0 - gap), smoothstep(-6.0, 6.0, -up - 6.0 - low)), rim = lid * (1.0 - lid) * 4.0;
+    gl_FragColor = vec4(mix(vec3(0.085, 0.045, 0.06), vec3(0.42, 0.2, 0.16), rim * 0.6), lid * 0.93); }` }));
+eyelids.renderOrder = 50; eyelids.frustumCulled = false; eyelids.visible = false; scene.add(eyelids);
+const blink = { shut: 0, want: 0, speed: 0, was: V() }; // speed: how fast the player walks, smoothed
+function animateEyelids(dt) {
+  if (dt > 0) { blink.speed += (Math.min(3, headW.distanceTo(blink.was) / dt) - blink.speed) * (1 - Math.exp(-4 * dt)); blink.was.copy(headW); }
+  const want = state === 'hide' && seek.phase === 'away' && !menu.open ? blink.want : 0; if (!want) blink.want = 0;
+  blink.shut += clamp(want - blink.shut, -dt / 0.45, dt / 0.4); eyelids.visible = blink.shut > 0.01 && renderer.xr.isPresenting; panel.renderOrder = eyelids.visible ? 51 : 0; if (!eyelids.visible) return; // the sign can still be read
+  eyelids.material.uniforms.shut.value = ss(blink.shut, 0, 1); eyelids.position.copy(headW); camera.getWorldQuaternion(eyelids.quaternion); eyelids.updateMatrixWorld();
+}
+const rustle = (t, much = 1) => { if (t.shake < 0.2) { t.shake = much; sfx.rustle(t.at); } };
 
 /* ---------- Night hunt: a round window onto a moonlit meadow, for free play after the ending ---------- */
 // The meadow really is behind the window. Anything back there is only drawn where that eye sees it through the opening, so moving your head shows more of it.
@@ -745,7 +764,6 @@ const sure = makeTile(leftHalf.g, [-PAGE.w / 2, ROWS[2], 0.0004], ...TILE, gameO
 const shut = makeTile(book, [0, -PAGE.h / 2 - 0.0205, 0.002], 0.082, 0.031, null, 0xe8604c, 'Close'); // a ribbon under the spine
 tiles.forEach(b => { b.rivals = tiles; }); sure.rivals = keep.rivals = [sure, keep];
 const cover = button(new THREE.Group(), new THREE.Group(), PAGE.w, PAGE.h, 0, { slop: 0.018, deep: 0.08 }); cover.g.position.set(PAGE.w / 2, 0, PAGE.t + 0.004); book.add(cover.g); cover.g.add(cover.cap); // the closed book is a button too
-const cursors = [0, 1, 2, 3, 4].map(() => { const c = mesh(ballSmall, new THREE.MeshBasicMaterial({ color: 0xe8604c }), book, [0, 0, 0], [0.0032, 0.0032, 0.0012]); c.visible = false; return c; }); // where each hand points on the page
 // The bookworm
 const worm = new THREE.Group(), wormHead = new THREE.Group(), LINKS = 9, rings = new THREE.InstancedMesh(ballSmall, mat(0xffffff), LINKS), bubble = sheet(0.092, 0.036, worm, [0.068, 0, 0.004], 512); book.add(worm); worm.add(rings, wormHead); rings.frustumCulled = false;
 {
@@ -809,6 +827,10 @@ const HOW = (hs, touch) => { // how to press something, in the words for what th
 // The open book. Returns true when the player really wants a new egg.
 function browse(dt, hs, touch) {
   if (menu.u === 1) menu.t += dt; idle = hs.some(h => h.down) ? 0 : idle + dt; const first = name.split(' ')[0], sureNow = menu.page === 'sure', say = (...a) => { menu.saying = true; caption(...a); menu.saying = false; };
+  for (const h of hs) { // where each hand points on the page
+    if (menu.u < 1) break; const o = book.worldToLocal(root.localToWorld(h.origin.clone())), d = book.worldToLocal(root.localToWorld(h.origin.clone().add(h.dir))).sub(o), k = (0.008 - o.z) / d.z; o.addScaledVector(d, k); o.z += Math.abs(o.x) * 0.12;
+    showPointer(h, 0.45, d.z < 0 && k > 0 && Math.abs(o.x) < PAGE.w + 0.005 && o.y < PAGE.h / 2 + 0.005 && o.y > -PAGE.h / 2 - 0.04 ? root.worldToLocal(book.localToWorld(o)) : null);
+  }
   let hit = null, over = null; for (const b of sureNow ? [sure, keep, shut] : [...tiles, shut]) { if (pushed(b, dt, hs, true)) hit = b; if (b.hot) over = b; }
   if (over && over !== menu.over) sfx.tick(); menu.over = over; const id = over?.game?.id;
   if (sureNow) say('Start over?', 'This says goodbye to ' + first + ' and starts with a new egg.', 5);
@@ -842,10 +864,6 @@ function animateMenu(dt) {
   const list = menu.page === 'sure' ? [sure, keep] : tiles;
   [...tiles, sure, keep, shut].forEach(b => { const i = list.indexOf(b), on = menu.u === 1 && menu.open && (b === shut || (i >= 0 && menu.t > i * 0.05)) || (i >= 0 && menu.page === 'sure' && menu.open); b.out = clamp(b.out + (on ? 6 : -9) * dt, 0, 1); b.g.visible = b.out > 0.02; b.g.scale.setScalar(Math.max(0.001, b.out * (1 + 0.12 * Math.sin(Math.PI * b.out)))); }); // they pop up one after the other
   const picked = menu.pick && menu.page === 'main' ? tiles.find(b => b.game === menu.pick) : null; if (picked && !menu.over) picked.glow(0.16 + 0.14 * Math.sin(clock * 5));
-  cursors.forEach((c, i) => { // a dot where a hand points
-    const h = hands[i]; c.visible = false; if (menu.u < 1 || !menu.open || !h.active || h.flat) return; const o = book.worldToLocal(root.localToWorld(h.origin.clone())), d = book.worldToLocal(root.localToWorld(h.origin.clone().add(h.dir))).sub(o), k = (0.008 - o.z) / d.z; if (d.z >= 0 || k < 0) return;
-    o.addScaledVector(d, k); c.visible = Math.abs(o.x) < PAGE.w + 0.005 && o.y < PAGE.h / 2 + 0.005 && o.y > -PAGE.h / 2 - 0.04; c.position.copy(o); c.position.z += Math.abs(o.x) * 0.12;
-  });
   // The worm: peeks out of the closed book now and then, comes all the way out when it opens, and looks at whatever the player points to
   const peek = !menu.open && !menu.u && (cover.lit > 0.2 ? 0.55 : clock % 7 < 2.4 && !['hunt', 'hide', 'stars'].includes(activity) ? 0.42 : 0), up = menu.open ? (menu.u === 1 ? 1 : 0) : peek; menu.rise += (up - menu.rise) * (1 - Math.exp((up > menu.rise ? -7 : -14) * dt));
   worm.visible = menu.rise > 0.02; if (!worm.visible) return; const tall = 0.07 * menu.rise; worm.position.set(PAGE.w * THREE.MathUtils.lerp(0.55, 0.7, e), PAGE.h / 2, -0.004 * e);
@@ -941,17 +959,44 @@ const sfx = {
 
 /* ---------- Input: hands, controllers and mouse/touch all become the same thing ---------- */
 // Four slots for the headset's or phone's inputs (some headsets report extra ones for a pinch), then one for the mouse.
-const MOUSE = 4, hands = [0, 1, 2, 3, 4].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === MOUSE, src: null, held: new Set(), last: V(), fling: V(), speeds: [], tip: V(), hot: false, aims: 0, still: 0, petting: false, done: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V(), atToy: 0, atOwl: 0 }));
+const MOUSE = 4, hands = [0, 1, 2, 3, 4].map(i => ({ i, active: false, pinch: false, down: false, pos: V(), dir: V(0, 0, -1), origin: V(), flat: i === MOUSE, src: null, held: new Set(), last: V(), fling: V(), speeds: [], tip: V(), hot: false, aims: 0, still: 0, petting: false, done: false, hold: 0, wait: 0, fresh: true, spot: V(), park: 0, anchor: V(), atToy: 0, atOwl: 0,
+  raw: V(), seen: -9, good: -9, calm: 9, odd: false, aimed: -9, points: false, palmed: false, open: 0, turned: 0, cup: false, lax: false, seat: V() }));
 // `flat` = a mouse or a finger on a phone screen: it aims a ray instead of reaching into the room.
 const press = (H, b) => { if (!H.held.has(b)) { H.held.add(b); H.down = true; } H.pinch = true; };
 const release = (H, b) => { H.held.delete(b); H.pinch = H.held.size > 0; };
 const releaseAll = H => { H.held.clear(); H.pinch = false; };
+// Headsets and browsers sometimes report a hand where there is none: a joint they can't see at some fixed spot, the hand of someone standing by, a controller
+// on a shelf. The owl would fly there, so a reading only counts if it can be this player's own hand. With ?fps the sign says what was ignored.
+const REACH = 1.15, oddities = { list: {}, last: '' }; // REACH: meters from the headset
+function doubt(H, at, dt, tip, thumb, wrist) { // what is wrong with this reading, or null. All in room space
+  const far = at.distanceTo(headW), jump = clock - H.seen < 0.3 && at.distanceTo(H.raw) > 0.3 + 6 * dt; H.raw.copy(at); H.seen = clock; H.calm = jump ? 0 : H.calm + dt;
+  return far > REACH ? 'too far (' + far.toFixed(1) + ' m)' : tip && (tip.distanceTo(thumb) > 0.2 || (wrist && tip.distanceTo(wrist) > 0.28)) ? 'odd fingers' : H.calm < 0.15 ? 'jumped' : null;
+}
+const there3 = j => j?.visible && Math.hypot(...j.matrix.elements.slice(0, 3)) > 0.5; // Wolvic shrinks a finger joint it can't see to nothing
+const palmUp = h => h.cup && !h.turned; // held out for the owl, so not pointing at anything
 const isController = h => h.src && !h.src.hand && !h.flat;
 let handheld = false; // true in AR on a phone or tablet
 let pointing = false; // true in a headset that only says where a pinch is aimed, for example when hand tracking was not allowed
 let pinchEvents = false; // true once the headset has reported a bare-hand pinch itself; until then the game also watches the fingertips
-const tracked = () => hands.some(h => h.src && !h.flat);
+const tracked = () => hands.some(h => h.src && !h.flat), bare = () => hands.some(h => h.src?.hand); // bare: playing without controllers
 const dots = hands.map(() => mesh(ball, new THREE.MeshBasicMaterial({ color: 0xffd95a, transparent: true, opacity: 0.75 }), root, [0, 0, 0], [0.006, 0.006, 0.006]));
+// Pointers: a short beam from the hand and a dot where it lands, whenever pointing does something. Faint while it is aimed at nothing in particular.
+const BEAM = 0.45, soft = o => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, ...o });
+const tinted = (g, f) => { const p = g.attributes.position, c = []; for (let i = 0; i < p.count; i++) c.push(...f(V().fromBufferAttribute(p, i))); return g.setAttribute('color', new THREE.Float32BufferAttribute(c, 4)); };
+const beamGeo = tinted(new THREE.CylinderGeometry(0.0009, 0.0024, 1, 8, 8, true).translate(0, 0.5, 0).rotateX(-Math.PI / 2), p => [1, 0.96, 0.8, Math.min(1, -p.z * 7) * (1 + p.z) ** 0.8 * 0.95]);
+const dotGeo = mergeGeometries([tinted(new THREE.RingGeometry(0.9, 1.5, 28), () => [0.09, 0.1, 0.2, 0.6]), tinted(new THREE.CircleGeometry(1, 28).translate(0, 0, 0.01), () => [1, 0.85, 0.35, 1])]);
+const beams = hands.slice(0, MOUSE).map(() => { const b = { line: mesh(beamGeo, soft(), root), dot: mesh(dotGeo, soft({ depthTest: false }), root), want: 0, hit: null, at: V() }; b.dot.renderOrder = 20; b.line.visible = b.dot.visible = false; return b; });
+const showPointer = (h, want, hit = null) => { const b = beams[h.i]; if (b) { b.want = Math.max(b.want, want); if (hit) b.hit = hit; } }; // for this moment only. hit: where it lands, if that is anything
+function animatePointers(dt) {
+  beams.forEach((b, i) => {
+    const h = hands[i], far = b.hit ? h.origin.distanceTo(b.hit) : BEAM, near = h.src?.hand ? ss(far, 0.05, 0.13) : ss(far, 0.02, 0.05); // so close to a surface, touching takes over
+    const want = h.active && h.points && !h.flat && !palmUp(h) && !h.petting && !carrying(h) ? b.want : 0, k = 1 - Math.exp(-14 * dt), line = b.line.material, dot = b.dot.material;
+    line.opacity += (want * near - line.opacity) * k; dot.opacity += ((want && b.hit ? 1 : 0) - dot.opacity) * k; b.line.visible = line.opacity > 0.02; b.dot.visible = dot.opacity > 0.02;
+    if (h.active && h.points) { b.line.position.copy(h.origin); b.line.quaternion.setFromUnitVectors(V(0, 0, -1), h.dir); b.line.scale.set(1, 1, Math.max(0.01, Math.min(BEAM, far))); }
+    if (b.hit) { b.at.copy(b.hit); b.dot.position.copy(b.hit); b.dot.scale.setScalar(b.hit.distanceTo(headPos) * (h.pinch ? 0.0055 : 0.0075)); b.dot.lookAt(headW); }
+    b.want = 0; b.hit = null;
+  });
+}
 const ctl = [0, 1, 2, 3].map(i => {
   const c = renderer.xr.getController(i), g = renderer.xr.getControllerGrip(i), h = renderer.xr.getHand(i); scene.add(c, g, h);
   const H = hands[i];
@@ -975,6 +1020,17 @@ el.addEventListener('pointerdown', e => { setMouse(e); audioOn(); el.setPointerC
 const mouseUp = e => { hands[MOUSE].pinch = false; if (e.pointerType !== 'mouse') hands[MOUSE].active = false; };
 el.addEventListener('pointerup', mouseUp); el.addEventListener('pointercancel', mouseUp);
 
+// An open hand with the palm up is what calls the owl, so a bare hand that reaches, points or pinches never does. cup: true while the hand is held out like that.
+function readPalm(H, joints, apart, dt) {
+  const at = ['wrist', 'index-finger-phalanx-proximal', 'pinky-finger-phalanx-proximal', 'middle-finger-phalanx-proximal', 'middle-finger-tip', 'ring-finger-tip'].map(n => H.src.hand && there3(joints[n]) ? joints[n].getWorldPosition(V()) : null);
+  H.seat.copy(H.pos); H.palmed = at.every(Boolean); if (!H.palmed) { H.cup = false; H.open = 0; return; }
+  const [wrist, index, pinky, middle, tip, ring] = at, out = index.clone().sub(wrist).cross(pinky.clone().sub(wrist)).normalize(), up = H.src.handedness === 'left' ? -out.y : out.y; // up: 1 with the palm up, -1 with it down
+  const long = wrist.distanceTo(middle), open = Math.min(wrist.distanceTo(tip), wrist.distanceTo(ring)) > 1.45 * long && apart > 0.025;
+  H.open = up > 0.5 && (open || H.cup) ? H.open + dt : 0; H.turned = up < 0.1 ? H.turned + dt : 0; if (H.open > 0.25 && !H.cup) { H.cup = H.fresh = true; H.lax = false; } if (H.turned > 0.3) H.cup = false;
+  const palm = root.worldToLocal(wrist.add(index).add(pinky).add(middle).divideScalar(4)); H.seat.lerp(palm, ss(up, 0.2, 0.6)); // the owl sits in the palm
+}
+const perchOn = h => (h.flat ? h.pos : h.seat).clone().add(V(0, 0.022, 0)); // where the owl's feet go
+const keeps = h => !h.palmed || h.cup || h.lax; // still held out for the owl
 const headPos = V(0, 0.3, 0.65), headW = V(), headDir = V(), gaze = V(0, 0, -1); // gaze = where the player looks, in game space
 function readInput(dt) {
   root.updateMatrixWorld();
@@ -992,23 +1048,29 @@ function readInput(dt) {
     if (!H.src.hand) [4, 5].forEach(n => { // 4: A or X, 5: B or Y. B or Y opens the menu, but until there is a menu it squeezes like any other button
       const on = !!H.src.gamepad?.buttons[n]?.pressed, key = n === 5 && grown; if (key && on && !H.key) menu.asked = true; if (n === 5) H.key = on; if (on && !key) press(H, n); else release(H, n);
     });
+    const at = V(), tip = V(); let apart = 1, why;
     if (H.src.hand) {
-      if (!a?.visible || !b?.visible) { if (!pinchEvents) release(H, 'trigger'); return; }
-      const thumb = b.getWorldPosition(V()), apart = a.getWorldPosition(H.pos).distanceTo(thumb); H.tip.copy(H.pos); H.pos.lerp(thumb, 0.5);
-      if (!pinchEvents) { H.touching = apart < 0.017 ? (H.touching ?? 0) + dt : 0; if (H.touching > 0.12) press(H, 'trigger'); else if (apart > 0.03) release(H, 'trigger'); }
+      if (!h.visible || !there3(a) || !there3(b)) { if (!pinchEvents) release(H, 'trigger'); return; }
+      const thumb = b.getWorldPosition(V()), wrist = there3(h.joints.wrist) ? h.joints.wrist.getWorldPosition(V()) : null; apart = a.getWorldPosition(tip).distanceTo(thumb); at.copy(tip).lerp(thumb, 0.5); why = doubt(H, at, dt, tip, thumb, wrist);
+    } else { if (!g.visible) return; g.getWorldPosition(at); why = doubt(H, at, dt); }
+    if (why) { // for a moment the hand stays where it was, so it doesn't drop what it holds
+      if (!H.odd) { const kind = why.split(' (')[0]; oddities.list[kind] = (oddities.list[kind] ?? 0) + 1; oddities.last = why; } H.odd = true; H.active = clock - H.good < 0.15; if (!H.active && H.src.hand && !pinchEvents) release(H, 'trigger'); return;
     }
-    else { if (!g.visible) return; g.getWorldPosition(H.pos); }
-    H.active = true; root.worldToLocal(H.pos);
-    if (c.visible) { c.getWorldPosition(H.origin); H.dir.set(0, 0, -1).applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion())); }
-    root.worldToLocal(H.origin); H.dir.applyAxisAngle(V(0, 1, 0), -root.rotation.y); if (H.src.hand) root.worldToLocal(H.tip); else H.tip.copy(H.origin); // what the player would poke with
+    H.odd = false; H.good = clock; H.active = true; H.pos.copy(root.worldToLocal(at));
+    if (H.src.hand && !pinchEvents) { H.touching = apart < 0.017 ? (H.touching ?? 0) + dt : 0; if (H.touching > 0.12) press(H, 'trigger'); else if (apart > 0.03) release(H, 'trigger'); }
+    if (c.visible) { c.getWorldPosition(H.origin); root.worldToLocal(H.origin); H.dir.set(0, 0, -1).applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion())).applyAxisAngle(V(0, 1, 0), -root.rotation.y); H.aimed = clock; }
+    H.points = clock - H.aimed < 0.2; if (!H.points) { H.origin.copy(H.pos); H.dir.set(0, 1, 0); } // not known where it points, as with a palm turned to the face: nowhere, then
+    if (H.src.hand) H.tip.copy(root.worldToLocal(tip)); else H.tip.copy(H.points ? H.origin : H.pos); // what the player would poke with
+    readPalm(H, h.joints, apart, dt);
   });
   const M = hands[MOUSE]; if (xr) M.active = false;
   else if (M.active) {
     rayc.setFromCamera(mouse, camera); M.origin.copy(rayc.ray.origin); root.worldToLocal(M.origin); M.dir.copy(rayc.ray.direction);
     M.pos.copy(M.origin).addScaledVector(M.dir, (0.08 - M.origin.z) / M.dir.z);
   }
+  hands.forEach(h => { if (!h.active) h.cup = h.lax = false; if (h.flat || !h.active) h.seat.copy(h.pos); if (h.flat) h.points = h.active; });
   hands.forEach(h => { // the fastest movement of the last moment, for tossing things. It outlives a short loss of tracking, which is common when bare hands throw.
-    if (h.active && dt > 0) { const v = h.pos.clone().sub(h.last).divideScalar(dt); if (v.length() < 9) h.speeds.push([clock, v, h.pos.clone()]); }
+    if (h.active && !h.odd && dt > 0) { const v = h.pos.clone().sub(h.last).divideScalar(dt); if (v.length() < 9) h.speeds.push([clock, v, h.pos.clone()]); }
     while (h.speeds.length && clock - h.speeds[0][0] > 0.16) h.speeds.shift();
     h.fling.set(0, 0, 0); for (let i = 2; i < h.speeds.length; i++) { const v = h.speeds[i][1].clone().add(h.speeds[i - 1][1]).add(h.speeds[i - 2][1]).divideScalar(3); if (v.length() > h.fling.length()) h.fling.copy(v); }
   });
@@ -1072,7 +1134,7 @@ function update(dt) {
   let hs = live(), clicked = hs.filter(h => h.down); const pulse = 1 + Math.sin(clock * 4) * 0.12;
   const guide = (p, r = 1) => { if (menu.open) return; ring.visible = true; ring.position.copy(p); ring.scale.setScalar(r * pulse); ring.lookAt(headW); };
   const touch = !renderer.xr.isPresenting || handheld || pointing, ctrl = hs.some(isController);
-  // Staff shortcut: raise both hands to eye level and pinch (or hold both triggers) for 3 seconds to restart.
+  // Restart shortcut: raise both hands to eye level and pinch (or hold both triggers) for 3 seconds to restart.
   // The raised hands matter: beginners often squeeze both hands without meaning anything by it.
   const raised = h => h.active && !h.flat && h.held.has('trigger') && h.pos.y > headPos.y - 0.05;
   both = hands.filter(raised).length > 1 && state !== 'ready' ? both + dt : 0;
@@ -1081,6 +1143,7 @@ function update(dt) {
   const how = HOW(hs, touch); since += dt;
   if (grown && !trial) {
     if (menu.asked) { if (menu.open) closeMenu(); else openMenu(); } else if (!menu.open && pushed(cover, dt, hs)) openMenu();
+    if (!menu.open && state === 'finale' && !hunt.phase && T > 6) for (const h of hs) if (h.dir.angleTo(SHELF.middle.clone().sub(h.origin)) < 0.4 && gap(h, O.pos) > 0.2 && !nearThing(h)) showPointer(h, 0.4);
   }
   menu.asked = false;
   if (menu.open) { if (browse(dt, hs, touch) || idle > 90) { reset(true); return; } hs = []; clicked = []; } // whatever else is going on carries on by itself, but the hands belong to the book
@@ -1134,17 +1197,18 @@ function update(dt) {
     caption('Look at those wings!', 'Your owl is ready to try flying.', 2);
     O.hop = Math.max(O.hop, 0.4); if (T > 2.8) go('perch');
   } else if (state === 'perch') {
-    const h = nearestHand(hs);
-    const landed = h && O.pos.distanceTo(h.pos) < 0.1;
-    caption('Hold still', landed ? 'It trusts you! Keep steady.' : touch ? 'Press and hold in open space. The owl will come to you.' : 'Hold out one hand in front of you. The owl will come to you.', 2);
-    if (h) O.target.copy(h.pos).add(V(0, 0.022, 0)); else { O.target.set(0, 0, 0); guide(V(0.16, 0.08, 0.16), 1.1); }
+    const h = nearestHand(hs, false, PATIENCE, T);
+    const landed = h && O.pos.distanceTo(h.seat) < 0.1;
+    caption('Hold still', landed ? 'It trusts you! Keep steady.' : touch ? 'Press and hold in open space. The owl will come to you.' : bare() ? 'Hold out one hand with the palm up. The owl will come to you.' : 'Hold out one hand in front of you. The owl will come to you.', 2);
+    if (h) O.target.copy(perchOn(h)); else { O.target.set(0, 0, 0); guide(V(0.16, 0.08, 0.16), 1.1); }
     if (landed) { if (perch === 0) sfx.hoot(); perch += dt; }
     if (perch > PERCH_SECONDS) { O.sizeTo = 1.4; O.growTo = 1; burst(headAt(), 30, GOLD); sfx.win(); O.target.set(0, 0, 0); go('stars'); }
   } else if (state === 'stars') {
     const goal = grown ? STARS_AGAIN : STARS; caption('Point', `${touch ? 'Tap open space' : ctrl ? 'Point into the room and squeeze the trigger' : 'Point into the room and pinch'} to hang a star. ${goal - caught} to go!`, grown ? 5 : 3);
+    const starAt = h => { const p = h.flat ? h.pos.clone() : h.origin.clone().addScaledVector(h.dir, 1.15); p.y = clamp(p.y, 0.3 - root.position.y, 2.2 - root.position.y); return h.points && (h.flat || p.distanceTo(headPos) > 0.6) ? p : null; }; // where this hand would hang one
+    for (const h of hs) if (!h.hot) showPointer(h, 0.75, starAt(h));
     if (T > 1) for (const h of clicked) if (!h.hot && !h.done && stars.length < 3 && caught + stars.length < goal) {
-      const p = h.flat ? h.pos.clone() : h.origin.clone().addScaledVector(h.dir, 1.15);
-      p.y = clamp(p.y, 0.3 - root.position.y, 2.2 - root.position.y); if (p.distanceTo(headPos) < 0.6 && !h.flat) continue;
+      const p = starAt(h); if (!p) continue;
       const m = new THREE.Mesh(starGeo, starMat); m.position.copy(p); m.scale.setScalar(0.01); root.add(m); stars.push({ m, t: 0 }); sfx.grab();
     }
     for (const s of stars) { s.t += dt; s.m.scale.setScalar(Math.min(1, s.t * 4)); s.m.rotation.y = clock * 2; }
@@ -1166,8 +1230,8 @@ function update(dt) {
       if (T - dt < 6) { setTimeout(() => sfx.hoot(), 1200); grown = true; since = 0; menu.later = 24; if (!trial) met.set(who.code, name); }
       if (next) { begin(next); return; }
       if (menu.open) { // the owl waits, on the player's hand or in its nest
-        if (buddy && !(buddy.active && buddy.pos.y > headPos.y - 0.62 && buddy.pos.distanceTo(headPos) > 0.14)) buddy = null; O.petTo = 0;
-        if (buddy) O.target.copy(buddy.pos).add(V(0, 0.022, 0)); else O.target.set(0, 0, 0); if (O.pos.length() > 0.7) route(); return;
+        if (buddy && !(buddy.active && keeps(buddy) && buddy.seat.y > headPos.y - 0.66 && buddy.pos.distanceTo(headPos) > 0.14)) buddy = null; O.petTo = 0;
+        if (buddy) O.target.copy(perchOn(buddy)); else O.target.set(0, 0, 0); if (O.pos.length() > 0.7) route(); return;
       }
       const pal = freePlay(dt, hs), first = name.split(' ')[0], now = news[0], carried = hats.find(x => x.by); if (carried) { guide(wearAt(carried), 0.8); carried.isNew = false; }
       const squeeze = ctrl ? 'Squeeze the trigger' : 'Pinch', bored = idle > 20 && activity;
@@ -1185,14 +1249,14 @@ function update(dt) {
       else if (pal === 'toy') caption('Play fetch', touch ? 'Drag the mouse where you like, then let go.' : 'Swing your arm and let go to toss the mouse!', 5);
       else if (pal === 'fetch') caption('Fetch!', 'Go get it, ' + first + '!', 5);
       else if (pal === 'offer') { guide(toy.g.position, 0.8); caption('Take the mouse', squeeze + ' and hold to take it, then toss it.', 5); }
-      else if (pal === 'back') caption('Good fetch!', touch ? 'Press and hold in open space, or take the mouse from the owl.' : 'Hold out your hand. ' + first + ' will bring it to you.', 5);
-      else if (pal === 'gift') caption('Good fetch, ' + first + '!', touch ? 'Let go to send the owl back to the nest.' : squeeze + ' and hold to take the mouse, then toss it again.', 5);
+      else if (pal === 'back') caption('Good fetch!', touch ? 'Press and hold in open space, or take the mouse from the owl.' : (bare() ? 'Hold out your hand, palm up. ' : 'Hold out your hand. ') + first + ' will bring it to you.', 5);
+      else if (pal === 'gift') caption('Good fetch, ' + first + '!', touch ? 'Let go to send the owl back to the nest.' : squeeze + ' and hold to take the mouse, ' + (bare() ? 'or turn your hand over.' : 'then toss it again.'), 5);
       else if (pal === 'keep') caption('Again?', touch ? 'Drag the mouse to toss it again.' : 'Take the mouse from ' + first + ' to toss it again.', 5);
       else if (cheer) caption(cheer.title, cheer.text, 5);
       else if (pal === 'pet') caption(first + ' likes that!', 'Gently does it.', 5);
       else if (pal === 'perch') caption(first + ' likes you!', touch ? 'Let go to send it back to the nest.'
-        : hs.length < 2 ? squeeze + ' to send it home. Then reach out and pet it.'
-        : sat < 6 ? 'Try petting it with your other hand.' : squeeze + ' or lower your hand to send it home.', 5);
+        : hs.length < 2 ? (!buddy.palmed ? squeeze : buddy.lax ? 'Lower your hand' : 'Turn your hand over') + ' to send it home. Then reach out and pet it.'
+        : sat < 6 ? 'Try petting it with your other hand.' : (!buddy.palmed ? squeeze + ' or lower' : buddy.lax ? 'Lower' : 'Turn over or lower') + ' your hand to send it home.', 5);
       else if (T < 13 && !activity) caption('Meet ' + name + '!', touch ? 'You raised an owl!' : 'You reached, held, pointed and looked around: you know VR now!', 5);
       else if (bored || !activity) { caption(bored ? 'Something else?' : 'What next?', how.open, 5); guide(SHELF.middle, 1.35); }
       else if (activity === 'dress') caption('Dress up', found ? 'Try on anything you like. The ' + favorite.title + ' is the favorite.' : 'Put a hat on ' + first + '. Can you find the favorite?', 5);
@@ -1216,23 +1280,27 @@ function hideAndSeek(dt, hs, clicked, guide, touch) {
     if (seek.round === 0 && !grown) { // first time: just follow it with your eyes
       caption('Hide and seek', 'Watch the owl. Where is it going?', dots); O.target.copy(peek);
       if (O.pos.distanceTo(peek) < 0.08 || seek.t > 5) { rustle(tree); seekTo('seek'); }
+    } else if (!menu.open && (blink.want || (seek.t <= dt && xr && !handheld && blink.speed < 0.35))) {
+      blink.want = seek.t < 1.7 ? 1 : 0.001; caption('No peeking!', 'It is hiding. Listen...', dots);
+      if (seek.t > 0.5 && O.size) { O.size = O.sizeTo = 0; O.pos.copy(peek); O.pos.y -= 0.17 * k; O.vel.set(0, 0, 0); sfx.flutter(headPos.clone().add(V(0, 0.4, 0))); } // from above, so it doesn't give away the tree
+      if (seek.t > 2.1) { O.sizeTo = 1.4 * k; O.size = 0; seekTo('seek'); }
     } else {
-      caption('Ready?', seek.round ? 'It is going to hide again...' : 'It is going to hide...', dots);
-      if (seek.t > 1.4) { burst(headAt(), 30, GOLD); sfx.chime(3); O.size = 0; O.pos.copy(peek); O.pos.y -= 0.17 * k; O.vel.set(0, 0, 0); seekTo('seek'); }
+      caption('Ready?', seek.round ? 'It is going to hide again...' : 'It is going to hide...', dots); O.sizeTo = 1.4 * k;
+      if (seek.t > 1.2) { burst(headAt(), 30, GOLD); sfx.chime(3); O.size = 0; O.pos.copy(peek); O.pos.y -= 0.17 * k; O.vel.set(0, 0, 0); seekTo('seek'); }
     }
   } else if (seek.phase === 'seek') {
-    caption(looking, !xr ? 'Where is the owl? Tap its tree.' : handheld ? 'Where is the owl? Turn around with your phone to find it.' : 'Where is the owl? Turn your head and listen for the hoot.', dots);
-    const up = clamp(Math.sin(seek.t * 2 - 0.6) * 1.8 + 0.7, 0, 1);
+    const quiet = xr && !handheld && (seek.round || grown) ? HIDDEN_SECONDS : 0, late = seek.t - quiet, up = late < 0 ? 0 : clamp(Math.sin(late * 2 - 0.6) * 1.8 + 0.7, 0, 1); // later rounds: at first it can only be heard
+    caption(looking, !xr ? 'Where is the owl? Tap its tree.' : handheld ? 'Where is the owl? Turn around with your phone to find it.' : late < 0 ? 'Listen! Which tree is hooting?' : 'Where is the owl? Turn your head and listen for the hoot.', dots);
     O.pos.copy(peek); O.pos.y -= 0.17 * k * (1 - up * up * (3 - 2 * up)); O.target.copy(O.pos); O.vel.set(0, 0, 0);
-    seek.hoot -= dt; if (seek.hoot <= 0) { seek.hoot = 3.14; sfx.hoot(1.5); rustle(tree); }
+    seek.hoot -= dt; if (seek.hoot <= 0) { seek.hoot = late < 0 ? 2.4 : 3.14; sfx.hoot(1.5); rustle(tree, late < 0 ? 0.35 : 1); }
     const spot = tree.at.clone().add(V(0, 0.13 * k, 0)), seen = p => xr && !menu.open && gaze.angleTo(p.clone().sub(headPos)) < 0.24;
     const picked = p => clicked.some(h => !h.hot && !h.done && new THREE.Ray(h.origin, h.dir).distanceToPoint(p) < 0.2 * k);
     seek.look = seen(spot) ? seek.look + dt : 0;
     trees.forEach(t => { if (t !== tree && t.sizeTo) { const p = t.at.clone().add(V(0, 0.13 * k, 0)); if (picked(p)) rustle(t); } });
-    if (seek.t > 1 && (seek.look > 0.5 || picked(spot))) {
+    if (seek.t > 1 && (seek.look > (late < 0 ? 0.7 : 0.5) || picked(spot))) {
       burst(spot, 35, GOLD); sfx.win(); O.hop = 1; seekTo('found');
       if (xr) bringPanel(tree.dir);
-    } else if (xr && !menu.open && seek.t > HINT_SECONDS + (grown ? 4 : 0)) { // a comet of sparkles leads from where they look to the owl
+    } else if (xr && !menu.open && seek.t > HINT_SECONDS + (quiet ? 4 : 0) + (grown ? 2 : 0)) { // a comet of sparkles leads from where they look to the owl
       if (!seek.trail || seek.trail.u > 1.2) seek.trail = { u: 0, from: gaze.clone() };
       const c = seek.trail; c.u += dt / 1.5;
       if (c.u < 1) { // turn level, never through the player
@@ -1242,9 +1310,10 @@ function hideAndSeek(dt, hs, clicked, guide, touch) {
       }
     }
   } else if (seek.phase === 'found') {
-    const h = nearestHand(hs, true), landed = h && O.pos.distanceTo(h.pos) < 0.1;
-    caption(landed ? 'Hello again!' : 'You found it!', landed ? 'It came back to you. Hold still.' : touch ? 'Press and hold in open space. The owl will come to you.' : 'Hold out your hand. The owl will come to you.', dots);
-    if (h && seek.t > 0.8) O.target.copy(h.pos).add(V(0, 0.022, 0));
+    const h = nearestHand(hs, true, 6, seek.t), landed = h && O.pos.distanceTo(h.seat) < 0.1, n = seek.round + 1;
+    if (landed || seek.held) caption('Found ' + n + ' of ' + rounds + '!', n < rounds ? 'It wants to hide again. Get ready!' : 'You found every hiding place.', dots);
+    else caption('You found it!', touch ? 'Press and hold in open space. The owl will come to you.' : bare() ? 'Hold out your hand, palm up. The owl will come to you.' : 'Hold out your hand. The owl will come to you.', dots);
+    if (h && seek.t > 0.8) O.target.copy(perchOn(h));
     else { O.target.copy(peek).addScaledVector(tree.dir, -0.12 * k).add(V(0, 0.06 * k, 0)); if (xr) guide(headPos.clone().addScaledVector(tree.dir, handheld ? 0.7 : 0.42).add(V(0, handheld ? -0.1 : -0.25, 0)), 1.1); }
     if (landed) { if (!seek.held) sfx.hoot(); seek.held += dt; }
     if (seek.held > FOUND_PERCH_SECONDS || seek.t > 25) { // 25 s: nobody gets stuck here
@@ -1267,9 +1336,9 @@ function pushed(b, dt, hs, mine = false) {
     const t = local(h.tip);
     // Hands that are busy with the owl, a hat or the toy don't count, even if they happen to point this way.
     const calling = !mine && h === buddy, perch = calling && sat; // the hand that holds the owl can still point, unless the owl holds out the toy: then a squeeze takes that
-    if (h.done || (!mine && (carrying(h) || h.petting || nearToy(h) || (perch && toy.mode === 'beak') || (!h.flat && !calling && (gap(h, middle) < 0.2 || nearThing(h)) && !inZone(b, h.pos))))) { b.ahead.delete(h); continue; }
-    const o = local(h.origin), d = local(h.origin.clone().add(h.dir)).sub(o), k = (b.front - o.z) / d.z, aimed = d.z < 0 && k > 0 && over(o.addScaledVector(d, k), h.flat ? b.slop / 2 : b.slop);
-    const touching = !h.flat && !perch && touches(b, h); if (aimed || touching) b.hot = h.hot = true;
+    if (h.done || (!mine && (carrying(h) || h.petting || nearToy(h) || (perch && toy.mode === 'beak') || (!h.flat && !calling && ((gap(h, middle) < 0.2 && !O.flying) || nearThing(h)) && !inZone(b, h.pos))))) { b.ahead.delete(h); continue; }
+    const o = local(h.origin), d = local(h.origin.clone().add(h.dir)).sub(o), k = (b.front - o.z) / d.z, aimed = !palmUp(h) && d.z < 0 && k > 0 && over(o.addScaledVector(d, k), h.flat ? b.slop / 2 : b.slop);
+    const touching = !h.flat && !perch && touches(b, h); if (aimed || touching) b.hot = h.hot = true; if (aimed) showPointer(h, 1, root.worldToLocal(b.g.localToWorld(o.clone())));
     let poked = false; if (!h.flat && !perch) { // a fingertip or controller tip that comes from the front and pushes in
       const from = b.ahead.get(h); // where it was just before it touched. Sliding across, or passing by on the way down, is not a poke
       if (t.z > b.front) { if (!from || t.z > b.front + 0.02) b.ahead.set(h, t); } else if (!over(t, b.slop / 2)) b.ahead.delete(h); else if (from && t.z > -0.05 && from.z - t.z > 0.7 * Math.hypot(from.x - t.x, from.y - t.y)) { push = Math.max(push, b.front - t.z); poked = push > 0.008; }
@@ -1282,6 +1351,7 @@ const DANCE = 2.4; // seconds the owl twirls when it gets its favorite hat
 // Picking up a hat and putting it on the owl. It goes on by itself when it gets close; letting go anywhere else sends it back to the branch.
 const carrying = h => toy.by === h || hats.some(x => x.by === h);
 const nearThing = h => hats.some(x => !x.worn && there(x) && h.pos.distanceTo(x.g.position) < 0.13) || (toy.mode === 'home' && sizes.fetch > 0.5 && h.pos.distanceTo(toy.g.position) < 0.13); // probably reaching for a hat or the toy
+const aimsAtThing = h => { const r = new THREE.Ray(h.origin, h.dir); return hats.some(x => !x.worn && there(x) && r.distanceToPoint(holdAt(x)) < 0.05) || (toy.mode === 'home' && sizes.fetch > 0.5 && r.distanceToPoint(toy.g.position) < 0.05); };
 const wearAt = x => place(wearer(x), x.spot);
 const wornReach = x => x.slot === 'neck' ? 0.06 : 0.085;
 const holdAt = x => x.worn ? place(wearer(x), x.slot === 'neck' ? V(0.016, 0.084, 0.046) : x.spot.clone().add(V(0, 0.016, 0))) : x.g.position.clone().add(V(0, x.slot === 'neck' ? 0 : 0.02, 0)); // where to take hold: a worn scarf by its knot
@@ -1324,7 +1394,7 @@ function freePlay(dt, hs) {
     if (!h.active || h === buddy || carrying(h) || (h.flat && !h.pinch)) h.petting = false;
     else if (h.flat) h.petting = h.petting || (h.down && near(h) < 0.1);
     else {
-      let pets = near(h) < (h.petting ? 0.21 : 0.16) && !O.flying && h.wait < 2 && (h.petting || !inZone(cover, h.pos));
+      let pets = near(h) < (h.petting ? 0.21 : 0.16) && !O.flying && h.wait < 2 && (h.petting || (!inZone(cover, h.pos) && !h.cup));
       h.atToy = nearToy(h) ? h.atToy + dt : 0; h.atOwl = pets ? h.atOwl + dt : 0;
       if (toy.mode === 'beak') pets = pets && (h.petting ? h.atToy < 0.35 || h.atToy > 3 : nearToy(h) ? h.atToy > 3 : h.atOwl > 0.5); // is this hand here for the toy, or to pet?
       h.petting = pets;
@@ -1333,30 +1403,33 @@ function freePlay(dt, hs) {
   }
   const petter = hs.find(h => h.petting), offering = !petter && hs.some(h => h !== buddy && nearToy(h) && !h.wait);
   O.still = offering;
-  // Perching: a raised hand keeps the owl. To call it, the hand must also be held still, away from the nest (or it is probably reaching to pet).
-  const offered = h => h.active && !h.petting && h.pos.distanceTo(headPos) > (h === buddy ? 0.14 : 0.22) && gap(h, SHELF.middle) > 0.1 && (h.flat ? h.pinch : h.pos.y > headPos.y - 0.58);
+  // Perching: a bare hand calls the owl by being held out open, palm up, and keeps it until it turns over or goes down. A controller has to be held up and still,
+  // away from the nest (or it is probably reaching to pet), without pointing at anything.
+  const offered = h => h.active && !h.petting && h.pos.distanceTo(headPos) > (h === buddy ? 0.14 : 0.22) && gap(h, SHELF.middle) > 0.1 && (h.flat ? h.pinch : h.seat.y > headPos.y - (h.cup ? 0.62 : 0.58)) && keeps(h);
   const reading = h => h.hot && h.aims < 1.5; // pointing at the book: the owl waits a moment
-  const calls = h => offered(h) && !carrying(h) && !h.done && !reading(h) && (h.flat || !nearThing(h)) && (h.flat || (h.fresh && h.wait === 0 && h.still > 0.4 && h.park < 3 && h.pos.y > headPos.y - 0.5 && near(h) > 0.22));
+  const calls = h => offered(h) && !carrying(h) && !h.done && (h.flat || (!nearThing(h) && h.fresh && h.seat.y > headPos.y - (h.cup ? 0.57 : 0.52) && (h.palmed ? h.cup && h.wait < 2 : !reading(h) && h.wait === 0 && h.still > 0.8 && h.park < 3 && near(h) > 0.22 && !aimsAtThing(h))));
   // Going home: lower the hand, or squeeze anything. A seated lap can be as high as a held-out hand, so lowering is measured from where the owl landed.
-  const aboard = b => O.pos.distanceTo(b.pos) < (O.flying ? 0.1 : 0.25); // it may sit a little off a hand held close to the player's face
+  const aboard = b => O.pos.distanceTo(b.seat) < (O.flying ? 0.1 : 0.25); // it may sit a little off a hand held close to the player's face
   if (buddy) {
     const b = buddy;
     if (aboard(b)) { if (!sat) satY = b.pos.y; sat += dt; }
     if (sat && !b.pinch) armed = true; // a button held since before the landing doesn't count
-    const squeezed = armed && sat > (toy.mode === 'beak' ? 0.15 : 0.8) && b.hold > (isController(b) ? 0 : 0.4); // bare hands often pinch for a moment by accident
+    const squeezed = armed && sat > (toy.mode === 'beak' ? 0.15 : 0.8) && b.hold > (isController(b) ? 0 : 0.4) && (toy.mode === 'beak' || !b.palmed); // bare hands often pinch for a moment by accident, so those turn over instead
     const lowered = sat && b.pos.y < Math.min(satY - 0.15, headPos.y - 0.35);
     if (!b.flat && squeezed && toy.mode === 'beak') { takeToy(b); b.wait = 3; b.fresh = false; } // the same squeeze takes the toy, ready for another toss
     else if (!b.flat && (squeezed || lowered || b.park > 8)) { buddy = null; b.wait = 3; b.fresh = false; }
+    else if (!keeps(b)) { buddy = null; b.wait = 2.5; } // turned over: the owl goes home, and comes back when the palm is up again
     else if (!offered(b) || (!sat && reading(b))) buddy = null; // e.g. hand tracking lost for a moment: it may come straight back
   }
   // After sending the owl home, a hand has to move somewhere new before it calls the owl again, so a resting hand doesn't.
   for (const h of hands) {
     h.wait = Math.max(0, h.wait - dt);
-    if (h.wait > 2) h.spot.copy(h.pos); else if (!h.fresh && h.active && h.pos.distanceTo(h.spot) > 0.15) h.fresh = true;
+    h.low = h.wait > 2 ? Math.min(h.low ?? 9, h.pos.y) : 9; // so raising it again right away counts as somewhere new
+    if (h.wait > 2) h.spot.copy(h.pos).setY(h.low); else if (!h.fresh && h.active && h.pos.distanceTo(h.spot) > 0.15) h.fresh = true;
   }
-  const waits = h => toy.mode === 'beak' && toy.due && offered(h) && !carrying(h) && !reading(h) && (h.flat || (h.still > 0.25 && h.pos.y > headPos.y - 0.5)); // waiting for the owl to bring the toy
+  const waits = h => toy.mode === 'beak' && toy.due && offered(h) && !carrying(h) && (h.flat || (h.seat.y > headPos.y - (h.cup ? 0.57 : 0.52) && (h.palmed ? h.cup : !reading(h) && h.still > 0.25))); // waiting for the owl to bring the toy
   if (!buddy && !petter && !away) { buddy = hs.find(waits) ?? hs.find(calls) ?? null; sat = 0; armed = false; }
-  if (buddy) O.target.copy(buddy.pos).add(V(0, 0.022, 0)); else if (!petter || hadBuddy) O.target.set(0, 0, 0);
+  if (buddy) O.target.copy(perchOn(buddy)); else if (!petter || hadBuddy) O.target.set(0, 0, 0);
   if (toy.mode === 'down') O.target.copy(toy.stand); if (toy.mode === 'down' || O.pos.length() > 0.7) route();
   const landed = buddy && aboard(buddy);
   O.petTo = petter ? 1 : 0; idle = petter || buddy || carried || wow || toy.mode !== 'home' ? 0 : idle + dt;
@@ -1388,7 +1461,7 @@ function startHunt() {
 }
 function endHunt() { // the hats, the toy and the buttons come back. The owl is in its nest, or still on the player's hand
   const h = hunt.hand; hunt.phase = hunt.eye = hunt.hand = hunt.ride = null; hunt.done++; idle = 0; hands.forEach(x => { x.wait = 1.9; x.fresh = false; x.spot.copy(x.pos); }); hang(NEST_SIGN, 0, 1);
-  if (h && O.pos.distanceTo(h.pos) < 0.25) { buddy = h; sat = 1; satY = h.pos.y; armed = false; }
+  if (h && O.pos.distanceTo(h.seat) < 0.25) { buddy = h; sat = 1; satY = h.pos.y; armed = false; }
   if (hunt.round) { earn('detective hat'); stamp('hunt'); } activity = null; since = 0; menu.later = next || menu.later < 0 ? 0 : 3;
 }
 function nextPrey() { hunt.prey = hunt.order[hunt.round % PREY.length]; hunt.home.copy(inMeadow(hunt.spots[hunt.round])); Object.assign(hunt, { clue: 0.6, miss: 0, eye: null, held: 0 }); huntTo('listen'); }
@@ -1399,11 +1472,16 @@ function nightHunt(dt, hs, clicked, guide, ctrl, touch) {
   hands.forEach(h => { h.wait = Math.max(0, h.wait - dt); });
   if (['listen', 'back', 'eat'].includes(hunt.phase)) { if (pushed(leave, dt, hs)) { hunt.eye = hunt.hand = null; huntTo('close'); } } else pushed(leave, dt, []);
   // The hand it sits on. While something rustles, only the hand it already sits on counts, or it would fly to every hand that points.
-  if (hunt.hand && !(hunt.hand.active && hunt.hand.pos.y > headPos.y - 0.62 && hunt.hand.pos.distanceTo(headPos) > 0.14)) hunt.hand = null;
-  const rest = () => { if (hunt.hand) O.target.copy(hunt.hand.pos).add(V(0, 0.022, 0)); else O.target.copy(intoRoom(PERCH_AT.clone())); };
+  if (hunt.hand && !(hunt.hand.active && keeps(hunt.hand) && hunt.hand.seat.y > headPos.y - 0.66 && hunt.hand.pos.distanceTo(headPos) > 0.14)) hunt.hand = null;
+  const rest = () => { if (hunt.hand) O.target.copy(perchOn(hunt.hand)); else O.target.copy(intoRoom(PERCH_AT.clone())); };
   for (const h of hands) h.petting = !touch && calm && !menu.open && h.active && h !== hunt.hand && !O.flying && !h.hot && gap(h, middle) < (h.petting ? 0.21 : 0.16);
   const petter = hs.find(h => h.petting); O.petTo = petter ? 1 : 0; enjoy(petter, middle, dt);
+  // Where a hand points in the grass, in window space, or null. The pointers show from the moment the window opens.
+  const grassAt = h => { const o = h.origin.clone().applyMatrix4(paneNow), d = h.origin.clone().add(h.dir).applyMatrix4(paneNow).sub(o), k = d.y < -0.02 ? (-0.8 - o.y) / d.y : 0; if (k <= 0 || !h.points) return null; o.addScaledVector(d, k); return o.z < -0.3 && o.z > -9 ? o : null; };
+  const seenThrough = p => { const e = headPos.clone().applyMatrix4(paneNow), k = e.z / (e.z - p.z); return Math.hypot(e.x + (p.x - e.x) * k, e.y + (p.y - e.y) * k) < PANE * 0.96 * hunt.big; };
+  const aims = () => { for (const h of hs) if (!h.petting && !h.hot) { const g = grassAt(h); showPointer(h, g ? 0.9 : 0.4, g && seenThrough(g) ? intoRoom(g.clone()) : null); } };
   if (hunt.phase === 'open') {
+    if (hunt.t > 0.8) aims();
     caption('Night hunt', 'It is getting dark. A window opens to the meadow...', 5); rest();
     if (hunt.t > 1.3 && hunt.t - dt <= 1.3) sfx.far(intoRoom(V(2, 0.4, -8))); if (hunt.t > 2.5 && hunt.t - dt <= 2.5) sfx.hoot();
     if (hunt.t > 3.6) nextPrey();
@@ -1413,10 +1491,10 @@ function nightHunt(dt, hs, clicked, guide, ctrl, touch) {
     if (hunt.miss) caption('Not there', 'Listen for the rustle, and watch the grass.', 5);
     else caption(hunt.round ? 'Listen again' : 'Listen', (hunt.round ? 'Where is it now? ' : 'Something is rustling in the grass. ') + (pointing ? 'Look at it and pinch' : touch ? 'Tap it' : 'Point at it and ' + squeeze) + ' to send ' + first + '.', 5);
     let best = null; // the hand that points closest to it, and how far off that is
+    aims();
     for (const h of hs) {
       if (h.petting || h.hot || h.done) continue; const off = h.dir.angleTo(at.clone().sub(h.origin)), on = off < (h.flat ? 0.1 : 0.15);
-      const o = h.origin.clone().applyMatrix4(paneNow), d = h.origin.clone().add(h.dir).applyMatrix4(paneNow).sub(o), k = d.y < -0.02 ? (-0.8 - o.y) / d.y : 0, ground = k > 0 ? o.addScaledVector(d, k) : null; // the spot in the grass it points at
-      const inside = ground && ground.z < -0.3 && ground.z > -9; if ((on || inside) && (!best || off < best.off)) best = { h, off, on, spot: on ? at.clone() : intoRoom(ground) };
+      const ground = grassAt(h), inside = !!ground; if ((on || inside) && (!best || off < best.off)) best = { h, off, on, spot: on ? at.clone() : intoRoom(ground) };
       if (h.down) { if (on) { send(); return; } if (inside) { hunt.miss = 2.6; hunt.clue = Math.min(hunt.clue, 0.5); sfx.rustle(intoRoom(ground.clone()), 0.1); } }
     }
     if (best) { mark.visible = true; if (hunt.aimed !== null && mark.position.distanceTo(best.spot) > 3) mark.position.copy(best.spot); mark.position.lerp(best.spot, 1 - Math.exp(-14 * dt)); mark.scale.setScalar((best.on ? pulseOf(1.25) : 1) * night.scale.x); mark.lookAt(headW); mark.material.color.set(best.on ? 0xffd95a : 0xbfd2ff); }
@@ -1428,8 +1506,8 @@ function nightHunt(dt, hs, clicked, guide, ctrl, touch) {
     O.target.copy(O.pos); caption('Got it!', first + ' caught ' + p.thing + '!', 5);
     if (hunt.t > 0.8) { const h = hunt.home; ride([O.pos.clone(), intoRoom(V(h.x * 0.8, h.y + 0.75, h.z * 0.72)), gate(-0.4, h.x), gate(0.3)]); huntTo('back'); }
   } else if (hunt.phase === 'back') {
-    const h = touch ? null : nearestHand(hs.filter(x => !x.hot), true); hunt.hand = h ?? null; rest();
-    caption('Got it!', first + ' is bringing you ' + p.thing + '. ' + (touch ? '' : 'Hold out your hand!'), 5);
+    const h = touch ? null : nearestHand(hs.filter(x => !x.hot), true, 6, hunt.t); hunt.hand = h; rest();
+    caption('Got it!', first + ' is bringing you ' + p.thing + '. ' + (touch ? '' : bare() ? 'Hold out your hand, palm up!' : 'Hold out your hand!'), 5);
     if (!h && !touch) guide(headPos.clone().addScaledVector(V(0, 0, -1).applyAxisAngle(V(0, 1, 0), night.rotation.y), 0.42).add(V(0, -0.25, 0)), 1.1);
     const landed = !hunt.ride && O.pos.distanceTo(O.target) < (O.flying ? 0.06 : 0.2); hunt.held = landed && (h || touch || hunt.t > 11) ? hunt.held + dt : 0; if (hunt.held > 0.5) huntTo('eat');
   } else if (hunt.phase === 'eat') {
@@ -1437,7 +1515,8 @@ function nightHunt(dt, hs, clicked, guide, ctrl, touch) {
     if (hunt.t > 0.7 && hunt.t - dt <= 0.7) { sfx.munch(); O.chew = 1; O.hop = 0.5; } if (hunt.t > 1.5 && hunt.t - dt <= 1.5) { burst(mouthAt(), 10, GOLD, 0.15); sfx.coo(); }
     if (hunt.t > 4.2) { hunt.round++; if (hunt.round < HUNTS) nextPrey(); else { huntTo('dawn'); sfx.win(); burst(headAt(), 25, GOLD); } }
   } else if (hunt.phase === 'dawn') {
-    caption('Good hunting!', 'The sun is coming up. ' + (hunt.hand ? first + ' is full and happy.' : 'Time for owls to rest.'), 5); if (hunt.hand || petter || hunt.t < 2) rest(); else O.target.set(0, 0, 0); // on a hand it stays there if (hunt.t > 2.4 && hunt.t - dt <= 2.4) sfx.hoot();
+    caption('Good hunting!', 'The sun is coming up. ' + (hunt.hand ? first + ' is full and happy.' : 'Time for owls to rest.'), 5); if (hunt.hand || petter || hunt.t < 2) rest(); else O.target.set(0, 0, 0); // on a hand it stays there
+    if (hunt.t > 2.4 && hunt.t - dt <= 2.4) sfx.hoot();
     if (hunt.t > 5.5) huntTo('close');
   } else if (hunt.phase === 'close') {
     if (hunt.hand) rest(); else O.target.set(0, 0, 0); if (O.pos.clone().applyMatrix4(paneNow).z < 0) { hunt.ride = null; O.pos.set(0, 0, 0); O.vel.set(0, 0, 0); O.size = 0; } // never left behind in the meadow
@@ -1476,8 +1555,11 @@ function animateNight(dt) { // the window, the light in the room, and everything
 }
 
 // The free hand closest to the owl. raised = ignore hands resting in a lap or at someone's side.
-function nearestHand(hs, raised = false) {
-  return hs.filter(h => h.pos.distanceTo(headPos) > 0.22 && (!h.flat || h.pinch) && (!raised || h.flat || h.pos.y > headPos.y - 0.58)).sort((a, b) => a.pos.distanceTo(O.pos) - b.pos.distanceTo(O.pos))[0];
+// Bare hands have to be open with the palm up. After `patience` seconds without one, any hand that is held up will do, so nobody gets stuck.
+const PATIENCE = 8;
+function nearestHand(hs, raised = false, patience = PATIENCE, waited = 0) {
+  const near = hs.filter(h => h.pos.distanceTo(headPos) > 0.22 && (!h.flat || h.pinch) && (!raised || h.flat || h.seat.y > headPos.y - (h.cup ? 0.62 : 0.58))).sort((a, b) => a.pos.distanceTo(O.pos) - b.pos.distanceTo(O.pos));
+  const best = near.find(keeps) ?? (waited > patience ? near.find(h => h.still > 0.3 && h.pos.y > headPos.y - 0.58) : null); if (best?.palmed && !best.cup) best.lax = true; return best ?? null;
 }
 
 // The way to the player, and how far the owl is turned away from that (in radians)
@@ -1577,7 +1659,8 @@ if (readout) {
   readout.width = 1024; readout.height = 128; const x = readout.getContext('2d'), t = new THREE.CanvasTexture(readout); t.colorSpace = THREE.SRGBColorSpace;
   readoutSign = mesh(new THREE.PlaneGeometry(0.4, 0.05), new THREE.MeshBasicMaterial({ map: t }), root, [0, 0.5, -0.12]);
   report = (speed, busy) => { x.fillStyle = '#181c32'; x.fillRect(0, 0, 1024, 128); x.fillStyle = '#ffffff'; x.font = '500 50px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillText(`${speed.toFixed(0)} of ${pace.rate.toFixed(0)} per second · ${(pace.share * 100).toFixed(0)}% late · ${(busy * 1000).toFixed(1)} ms · ${easy ? 'size ' + EASY_SIZE * 100 + '%' : 'setting ' + (pace.at + 1)}`, 512, 66, 990); t.needsUpdate = true; };
+    x.fillText(`${speed.toFixed(0)} of ${pace.rate.toFixed(0)} per second · ${(pace.share * 100).toFixed(0)}% late · ${(busy * 1000).toFixed(1)} ms · ${easy ? 'size ' + EASY_SIZE * 100 + '%' : 'setting ' + (pace.at + 1)}`, 512, 40, 990);
+    const odd = Object.entries(oddities.list); x.font = '500 40px system-ui, sans-serif'; x.fillStyle = odd.length ? '#ffd37a' : '#9aa3c7'; x.fillText(odd.length ? 'Hands ignored: ' + odd.map(([k, n]) => `${k} ${n}×`).join(', ') + '. Last: ' + oddities.last : 'No strange hand readings so far', 512, 94, 990); t.needsUpdate = true; };
 }
 
 /* ---------- Smoothness test (only with ?fps) ---------- */
@@ -1618,7 +1701,7 @@ function endTrial() { // the results wait on the page for when the headset view 
     ...done.map((d, i) => { const r = rating(d.gaps, rate); return `${i + 1}. ${d.title}: ${r.speed.toFixed(0)} per second, ${(r.late * 100).toFixed(0)}% late, ${(d.busy * 1000).toFixed(1)} ms`; })].join('\n') : 'The smoothness test stopped before the first result.';
 }
 let last = 0;
-const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateMenu(dt); animateLeave(); animateToy(dt); animateNight(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
+const step = dt => { readInput(dt); if (trial) hands.forEach(h => { h.active = h.down = false; }); update(dt); animateOwl(dt); animateTrees(dt); animateHats(dt); animateMenu(dt); animateLeave(); animateToy(dt); animateNight(dt); animateEyelids(dt); animatePointers(dt); animateSparks(dt); hands.forEach(h => { h.down = false; }); };
 renderer.setAnimationLoop((t, frame) => {
   const began = performance.now(), gone = (t - last) / 1000, dt = Math.min(0.05, gone || 0.016); last = t;
   step(dt); movePanel(dt); if (atStart !== (state === 'ready')) greet();
@@ -1657,4 +1740,4 @@ const enterGame = async test => {
     : 'Could not start: ' + e.message; }
 };
 enter.onclick = () => enterGame(false); testing.onclick = () => enterGame(true);
-window.__owl = { sfx, who, met, encode, decode, newOwl, earn, reset, FAVORITES, sizes, boughs, menu, book, cover, tiles, sure, keep, shut, stamps, stamp, SHELF, openMenu, closeMenu, begin, play, stopGame, there, GAMES, get grown() { return grown; }, get activity() { return activity; }, get news() { return news; }, get returning() { return returning; }, step, go, egg, hunt, night, view, startHunt, PREY, SPOTS, leave, mark, flies, dusk, air, sun, PERCH_AT, get swapped() { return swaps.length; }, get panelScale() { return panel.scale.x; }, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, toy, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, owl, dressOwl, OWL_COLORS, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, mouthAt, camera, V };
+window.__owl = { sfx, who, met, encode, decode, newOwl, earn, reset, FAVORITES, sizes, boughs, menu, book, cover, tiles, sure, keep, shut, stamps, stamp, SHELF, beams, blink, eyelids, oddities, openMenu, closeMenu, begin, play, stopGame, there, GAMES, get grown() { return grown; }, get activity() { return activity; }, get news() { return news; }, get returning() { return returning; }, step, go, egg, hunt, night, view, startHunt, PREY, SPOTS, leave, mark, flies, dusk, air, sun, PERCH_AT, get swapped() { return swaps.length; }, get panelScale() { return panel.scale.x; }, pace, setPace, get easy() { return easy; }, sign, panelAt, panelHome, screenRate, get trial() { return trial; }, grip, TAIL, nearToy, facing, toy, get favorite() { return favorite; }, get found() { return found; }, get name() { return name; }, NAMES_A, NAMES_B, landing, hats, putOn, takeOff, owl, dressOwl, OWL_COLORS, wings, tufts, lids, smiles, renderer, scene, hands, get state() { return state; }, get fed() { return fed; }, get caught() { return caught; }, O, root, hoppers, get pointing() { return pointing; }, get pinchEvents() { return pinchEvents; }, get handheld() { return handheld; }, get buddy() { return buddy; }, get idle() { return idle; }, seek, trees, ring, panel, headPos, gaze, mouthAt, camera, V };

@@ -16,7 +16,17 @@ Design rules: no accounts, nothing saved on the headset (an owl's link holds eve
 controllers both supported, one new action taught per step, no artificial movement.
 
 Order of play: warm the egg, feed the owl, let it perch on your hand, hang stars, hide-and-seek, victory flight. Then the owl is grown and the Menu book
-appears. In between activities the owl can be petted, and it lands on a held-out hand.
+appears. In between activities the owl can be petted, and it comes when it is called.
+
+Calling the owl: with bare hands, hold one hand out open with the palm up, and the owl sits in it. Turning the hand over or lowering it sends the owl back to
+the nest. A hand that reaches, points or pinches never calls it, so everything can be played with one hand. With a controller, hold it up and still for a moment
+without pointing at anything; squeezing any button or lowering it sends the owl back. During the first landing, hide and seek and the night hunt, any hand that is
+held up will do after a few seconds (`PATIENCE`), so nobody gets stuck.
+
+Pointers: whenever pointing does something (stars, the night hunt and the Menu book), a short beam comes from the hand, with a dot where it lands. It is faint
+while aimed at nothing in particular and fades close to a surface, where touching works better.
+
+Hands that can't be the player's are ignored: farther than an arm's reach from the headset (`REACH`), with impossible finger positions, or jumping around.
 
 The Menu book: a red book titled Menu leans on the nest. Poke it, point at it and squeeze or pinch, or press B or Y on a controller (again to close it). It opens
 in front of the player, wherever they are looking from, and a bookworm pops out and suggests something they haven't tried. It also opens by itself after the
@@ -25,18 +35,14 @@ victory flight if nobody touches it, and after each finished game. One activity 
 - Dress up: branches with hats and a scarf grow beside the nest.
 - Fetch: a shelf with a toy mouse.
 - Night hunt: a window onto a moonlit meadow.
-- Hide and seek: the same game with `HIDES_AGAIN` rounds, five trees and a new order every time.
+- Hide and seek: the same game with `HIDES_AGAIN` rounds, five trees and a new order every time. From the second round on, the player's eyes close for about two
+  seconds while the owl hides (the room stays faintly visible), and then it can only be heard for a few seconds before it peeks out (`HIDDEN_SECONDS`).
 - Stars: the same game with `STARS_AGAIN` stars.
 - New egg: asks first. Keep playing is on the other page where New egg was, so pressing twice by accident doesn't restart. No answer also means keep playing.
 
 Opening the book during a game doesn't stop it; its page then says Stop playing. Until the owl is grown there is no menu, and B and Y grab things like every other button.
 
 Stamps: each activity gets a stamp the first time (the stars and hide-and-seek of the first time through count). All five earn the crown.
-
-Staff shortcut: raise both hands to eye level and pinch (or hold both triggers) for 3 seconds
-to restart.
-
-In free play, squeezing any button, pinching for a moment, or lowering the hand sends the owl back to the nest.
 
 Dressing up: a party hat, a top hat, a flower crown, a wizard hat, a chef's hat and a scarf. Pick one up and bring it to the owl. It wears one hat at a time,
 plus the scarf. Lift one off to take it away. The owl keeps its clothes on during other activities, and everything goes back when the game restarts. One of the
@@ -49,13 +55,14 @@ owl's link doesn't remember them.
 Fetch: a squeaky toy mouse sits on the shelf. Grab it, swing and let go. The player chooses the direction
 and roughly how far; the game keeps it on the floor within `TOSS_FAR` meters, clear of the stump and never behind the
 player. The owl brings it to a held-out hand, or back to the nest. Squeezing with the owl on your hand takes the mouse
-for another toss. A quick squeeze only makes it squeak. While the owl has the mouse, a hand near its beak is offered
+for another toss. With one bare hand, take it from the owl's beak in the nest. A quick squeeze only makes it squeak. While the owl has the mouse, a hand near its beak is offered
 the mouse; petting works on its head and back.
 
 Night hunt: this puts everything else away, darkens the room a little and opens a round window onto
 a moonlit meadow. Something rustles in the grass; the player listens, points at it and squeezes, pinches or taps, and the owl flies through the
 window, catches it and brings it to a held-out hand. After three catches (`HUNTS`) the sun comes up and the window closes. All done
-ends it early. The owl can be petted whenever it sits still, also at sunrise, and it stays on the player's hand when the hunt ends. It works with one hand: the hand the owl sits on can point too. Nobody can lose or get stuck: a wrong guess gets another
+ends it early. The owl can be petted whenever it sits still, also at sunrise, and it stays on the player's hand when the hunt ends. It works with one hand: the hand the owl sits on can point too.
+Nobody can lose or get stuck: a wrong guess gets another
 rustle, fireflies gather over the spot after a few seconds, and in the end the owl goes by itself. The meadow is real 3D scenery that is only drawn where it is seen through
 the opening (`clipped` and `SEE` in `main.js`). Hiding places are in `SPOTS`, and the cricket, moth and beetle in `PREY`.
 
@@ -66,13 +73,13 @@ Smoothness: browsers that offer the controls (such as Meta's) are asked for 90 p
 the headset can't keep up (`PACES` in `main.js`). Wolvic (both its Firefox-based and Chromium versions) offers no such
 controls and runs a Quest 3 at 90, so there the game draws a smaller picture (`EASY_SIZE`). Where edge smoothing would be costly with
 the newer WebXR layers, as in Wolvic's Chromium version, the game uses the older kind of layer (see the top of `main.js`). Add `?fps` to the page's address to see the rate, the share of late pictures and the game's
-own working time above the caption. It also adds a one-minute smoothness test to the start page; the results stay on that page.
+own working time above the caption, and any hands that were ignored and why. It also adds a one-minute smoothness test to the start page; the results stay on that page.
 
 Captions stay over the nest, or over the window during a night hunt. Players who have turned away get the caption in front of them once they stop turning.
 
 Owl links: every owl has a five-character code that the page adds to its address, such as `?owl=K7RFX`. It stands for the owl's color, name and favorite hat,
 so bookmarking or sharing the address brings back the same owl, as an egg. After playing, the start page lists links to the owls raised since the page was opened.
-A new code is made when the page is opened without one, and by New egg, the staff shortcut, 90 idle seconds in free play, or Start with a new egg on the
+A new code is made when the page is opened without one, and by New egg, 90 idle seconds in free play, or Start with a new egg on the
 start page. So for a new visitor, open the plain address, without `?owl=`.
 
 Owl colors: each new egg gets the next color in a shuffled order, and the egg's spots hint at it. The
@@ -85,13 +92,3 @@ aiming and pinching. AR on Android phones works in Chrome but is not a priority.
 
 Libraries: the only one in the game is three.js (MIT license; its notice is kept inside `index.html`). esbuild (MIT) is only used for building. The models,
 sounds and pictures are all made by the code in this repository, and the text uses the headset's own font.
-
-Status (2026-12-24):
-- Tested on a Quest 3 by adults and a 7-year-old, who played it 4 or 5 times in a row: everything up to and including hats and fetch, and the night hunt by adults. In Wolvic (Chromium version) on a Quest 3 the picture used to jitter (about 65-70 of 90 pictures a
-  second). With the lighter drawing it looks much better, and the smoothness test there shows a steady 90 with 0% late, even at full picture size.
-  That was before the Menu book and the new hats.
-- Tried on an Android phone in Chrome: works.
-- Only tested in a headset simulator: the Menu book and B and Y, the longer hide-and-seek and stars, stamps, the new and earned hats, owl links, the softer meadow sounds,
-  petting at sunrise, the name and icon in headset menus, captions that follow a lost player, taking the mouse instead of petting, fetch with
-  bare hands, the owl holding still in the nest, sending the owl home from a hand,
-  petting with one controller, and the Galaxy XR input handling. It has not been tried on a Galaxy XR.
